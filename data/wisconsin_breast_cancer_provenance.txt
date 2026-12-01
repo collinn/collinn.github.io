@@ -1,0 +1,11 @@
+Wisconsin Diagnostic Breast Cancer: preparation provenance
+Source URL: https://archive.ics.uci.edu/ml/machine-learning-databases/breast-cancer-wisconsin/wdbc.data
+Source DOI: https://doi.org/10.24432/C5DW2B
+Source file MD5: c6dd5a2909808f3a901cf00cfd8dfff0
+Output CSV MD5: 82d6d4c70aee5203d3f801f5e935d218
+Preparation script: ~/courses/data/wisconsin_breast_cancer/prepare.R
+Preparation script MD5: e93a8a11ec9d14c510dbf6dc8e9a467b
+R version: 4.6.2
+Output: 569 rows, diagnosis plus 20 predictors; B=357, M=212.
+Original row order and retained values unchanged; ID and SE columns omitted.
+Scaling, train/test assignment, and CV folds are analysis-specific.

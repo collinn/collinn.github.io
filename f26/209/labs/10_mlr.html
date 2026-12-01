@@ -9,10 +9,9 @@
 <meta http-equiv="X-UA-Compatible" content="IE=EDGE" />
 
 
-<meta name="author" content="STA 350" />
 
 
-<title>Prediction Practice Workbook</title>
+<title>Lab 10 – Multiple Regression</title>
 
 <script>// Pandoc 2.9 adds attributes on both header and div. We remove the former (to
 // be compatible with the behavior of Pandoc < 2.8).
@@ -1276,83 +1275,6 @@ window.buildTabsets = function(tocID) {
 };
 
 </script>
-<script>
-window.initializeCodeFolding = function(show) {
-
-  // handlers for show-all and hide all
-  $("#rmd-show-all-code").click(function() {
-    $('div.r-code-collapse').each(function() {
-      $(this).collapse('show');
-    });
-  });
-  $("#rmd-hide-all-code").click(function() {
-    $('div.r-code-collapse').each(function() {
-      $(this).collapse('hide');
-    });
-  });
-
-  // index for unique code element ids
-  var currentIndex = 1;
-
-  // select all R code blocks
-  var rCodeBlocks = $('pre.r, pre.python, pre.bash, pre.sql, pre.cpp, pre.stan, pre.julia, pre.foldable');
-  rCodeBlocks.each(function() {
-    // skip if the block has fold-none class
-    if ($(this).hasClass('fold-none')) return;
-
-    // create a collapsable div to wrap the code in
-    var div = $('<div class="collapse r-code-collapse"></div>');
-    var showThis = (show || $(this).hasClass('fold-show')) && !$(this).hasClass('fold-hide');
-    var id = 'rcode-643E0F36' + currentIndex++;
-    div.attr('id', id);
-    $(this).before(div);
-    $(this).detach().appendTo(div);
-
-    // add a show code button right above
-    var showCodeText = $('<span>' + (showThis ? 'Hide' : 'Show') + '</span>');
-    var showCodeButton = $('<button type="button" class="btn btn-default btn-xs btn-secondary btn-sm code-folding-btn pull-right float-right"></button>');
-    showCodeButton.append(showCodeText);
-    showCodeButton
-        .attr('data-toggle', 'collapse')
-        .attr('data-bs-toggle', 'collapse') // BS5
-        .attr('data-target', '#' + id)
-        .attr('data-bs-target', '#' + id)   // BS5
-        .attr('aria-expanded', showThis)
-        .attr('aria-controls', id);
-
-    var buttonRow = $('<div class="row"></div>');
-    var buttonCol = $('<div class="col-md-12"></div>');
-
-    buttonCol.append(showCodeButton);
-    buttonRow.append(buttonCol);
-
-    div.before(buttonRow);
-
-    // show the div if necessary
-    if (showThis) div.collapse('show');
-
-    // update state of button on show/hide
-    //   * Change text
-    //   * add a class for intermediate states styling
-    div.on('hide.bs.collapse', function () {
-      showCodeText.text('Show');
-      showCodeButton.addClass('btn-collapsing');
-    });
-    div.on('hidden.bs.collapse', function () {
-      showCodeButton.removeClass('btn-collapsing');
-    });
-    div.on('show.bs.collapse', function () {
-      showCodeText.text('Hide');
-      showCodeButton.addClass('btn-expanding');
-    });
-    div.on('shown.bs.collapse', function () {
-      showCodeButton.removeClass('btn-expanding');
-    });
-
-  });
-
-}
-</script>
 <style type="text/css">.hljs-literal {
 color: #990073;
 }
@@ -1482,9 +1404,6 @@ pre code {
 </style>
 
 <!-- code folding -->
-<style type="text/css">
-.code-folding-btn { margin-bottom: 4px; }
-</style>
 
 
 
@@ -1574,452 +1493,132 @@ div.tocify {
 
 <div id="header">
 
-<div class="btn-group pull-right float-right">
-<button type="button" class="btn btn-default btn-xs btn-secondary btn-sm dropdown-toggle" data-toggle="dropdown" data-bs-toggle="dropdown" aria-haspopup="true" aria-expanded="false"><span>Code</span> <span class="caret"></span></button>
-<ul class="dropdown-menu dropdown-menu-right" style="min-width: 50px;">
-<li><a id="rmd-show-all-code" href="#">Show All Code</a></li>
-<li><a id="rmd-hide-all-code" href="#">Hide All Code</a></li>
-</ul>
-</div>
 
 
-
-<h1 class="title toc-ignore">Prediction Practice Workbook</h1>
-<h3 class="subtitle">Validation, kNN, trees, and forests</h3>
-<h4 class="author">STA 350</h4>
+<h1 class="title toc-ignore">Lab 10 – Multiple Regression</h1>
 
 </div>
 
 
-<div id="how-to-use-this-workbook" class="section level2">
-<h2>How to use this workbook</h2>
-<p>Work through one section after its lecture. Each section has a worked example, then a small change for you to make and explain. Keep this as a reference for comparing two methods on a new dataset in the project.</p>
-<p>The examples use the same breast-cancer data throughout. A helper file repeats the cross-validation bookkeeping; keep <strong><code>prediction_helpers.R</code> beside this Rmd</strong>. You should understand what is fitted, predicted, and scored, but you do not need to write the resampling loops from scratch.</p>
-<p>The worked examples knit as provided. The <strong>Your turn</strong> chunks have <code>eval=FALSE</code>: change that to <code>TRUE</code> after completing them. Write interpretations under the corresponding response prompts.</p>
-<p>Install these packages once if needed:</p>
-<pre class="r"><code>install.packages(c(&quot;pROC&quot;, &quot;randomForest&quot;))
-# class and rpart normally come with R.</code></pre>
-<p>This is a staged practice document: validation first, then kNN, trees, forests, and the final comparison. Do not use the final test outcomes to revise choices.</p>
-</div>
-<div id="getting-started" class="section level2">
-<h2>Getting started</h2>
-<div id="data-and-outcome" class="section level3">
-<h3>Data and outcome</h3>
-<p>The outcome is diagnosis: <strong>B = benign, M = malignant</strong>. Malignant is positive. There are 569 samples and 20 predictors: ten mean measurements and ten “worst” measurements. Worst is the average of the three largest measurements within an image. The original ID and ten SE summaries are excluded.</p>
-<pre class="r"><code>cancer &lt;- read_cancer()
-vars2 &lt;- c(&quot;radius_mean&quot;, &quot;texture_mean&quot;)
-vars20 &lt;- setdiff(names(cancer), &quot;diagnosis&quot;)
-table(cancer$diagnosis)</code></pre>
-<pre><code>## 
-##   B   M 
-## 357 212</code></pre>
-<p>The loader reads UCI online and returns only our teaching variables; it saves no raw dataset locally. The expanded set contains size, texture, and shape information. Some measurements are related, so 20 columns are not 20 unrelated sources of information.</p>
-</div>
-<div id="a-common-split-and-common-folds" class="section level3">
-<h3>A common split and common folds</h3>
-<pre class="r"><code>set.seed(350)
-training_rows &lt;- c(
-  sample(which(cancer$diagnosis == &quot;B&quot;), 267),
-  sample(which(cancer$diagnosis == &quot;M&quot;), 159))
-training &lt;- cancer[training_rows, ]
-final_test &lt;- cancer[-training_rows, ]
-fold_id &lt;- make_folds(training, seed = 351, number = 5)
-
-data.frame(Role = c(&quot;Training&quot;, &quot;Final test&quot;),
-           Samples = c(nrow(training), nrow(final_test)))</code></pre>
-<pre><code>##         Role Samples
-## 1   Training     426
-## 2 Final test     143</code></pre>
-<p>The 426 training samples supply the fitting and validation observations. The 143 final test samples stay separate. Use the same <code>fold_id</code> when comparing methods or settings. The final-test code stays off until you reach Section 5.</p>
-<p>We will choose settings using <strong>mean validation Brier score</strong>; smaller is better. AUC describes ranking and is reported as a second measure. A model’s malignant probabilities, rather than its class labels, enter both calculations.</p>
-<p>The helper functions return:</p>
+<!-- Instructor pacing: approximately 50--60 minutes across two meetings.
+Introduction/setup 5 minutes; Q1 10--15; Q2 20--25; Q3 15.
+Q3 follows the model-comparison discussion. No interactions or manual
+F calculations are required. Use the same 32 observations for every fit.
+-->
+<div id="introduction" class="section level1">
+<h1>Introduction</h1>
+<p>In Lab 9, we predicted fuel economy using one variable at a time. Here, we will use more than one predictor and investigate what changes when we account for additional information.</p>
+<p>Our goals are to:</p>
 <ul>
-<li><code>$summary</code>: mean validation scores for each candidate.</li>
-<li><code>$best</code>: the candidate with the smallest mean validation Brier score.</li>
-<li><code>$oof</code>: each training sample’s out-of-fold probability for each candidate.</li>
+<li>Fit multiple regression models and interpret their coefficients.</li>
+<li>Explain why estimates and evidence can change when we add a predictor.</li>
+<li>Distinguish the overall F-test from a test comparing two nested models.</li>
+</ul>
+<p>Use <span class="math inline">\(\alpha=.05\)</span> throughout. Save each model and dataset with the name specified so you can return to it later. Give brief answers in context; you do not need to transcribe every number in the output.</p>
+<div id="the-data" class="section level2">
+<h2>The data</h2>
+<p>We will continue with the 32 vehicles in <code>mtcars</code>. This lab starts with a fresh working copy, so you do not need to load your Lab 9 work.</p>
+<table>
+<thead>
+<tr class="header">
+<th align="left">Variable</th>
+<th align="left">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td align="left"><code>mpg</code></td>
+<td align="left">Fuel economy, in miles per gallon</td>
+</tr>
+<tr class="even">
+<td align="left"><code>wt</code></td>
+<td align="left">Vehicle weight, in thousands of pounds</td>
+</tr>
+<tr class="odd">
+<td align="left"><code>transmission</code></td>
+<td align="left">Automatic or manual, created from <code>am</code></td>
+</tr>
+</tbody>
+</table>
+<pre class="r"><code>library(dplyr)
+library(ggplot2)
+theme_set(theme_bw())
+
+cars &lt;- mtcars
+cars$transmission &lt;- factor(cars$am, levels = c(0, 1),
+                             labels = c(&quot;automatic&quot;, &quot;manual&quot;))</code></pre>
+<p>The reference category is <strong>automatic</strong>. A coefficient named <code>transmissionmanual</code> compares manual cars with automatic cars.</p>
+</div>
+</div>
+<div id="question-1-comparing-transmissions" class="section level1">
+<h1>Question 1: Comparing transmissions</h1>
+<ul>
+<li><strong>Part A:</strong> Use <code>group_by()</code> and <code>summarize()</code> to find the number of cars, mean fuel economy, and mean weight for each transmission group. Save and display the result as <code>transmission_summary</code>.</li>
+<li><strong>Part B:</strong> Fit a model predicting fuel economy using transmission alone. Save it as <code>transmission_fit</code> and display its summary. Interpret the manual coefficient, state its null hypothesis, and draw a conclusion using its p-value.</li>
+<li><strong>Part C:</strong> Create a scatter plot of weight on the x-axis and fuel economy on the y-axis, coloring points by transmission. Label the axes with units. Using the plot and your summary, describe how the transmission groups differ in weight. Does the transmission-only model account for that difference?</li>
 </ul>
 </div>
+<div id="adding-a-second-predictor" class="section level1">
+<h1>Adding a second predictor</h1>
+<p>To include two predictors, separate them with <code>+</code>:</p>
+<pre class="r"><code>## Do not run this, this is just an example
+lm(outcome ~ predictor1 + predictor2, data = dataset)</code></pre>
+<p>For weight and transmission, our fitted equation has the form</p>
+<p><span class="math display">\[
+\hat y = \hat\beta_0 + \hat\beta_{\mathrm{wt}}\,\mathrm{wt}
+       + \hat\beta_{\mathrm{manual}}\,\mathbf{1}_{\mathrm{manual}}.
+\]</span></p>
+<p>The indicator is 1 for manual and 0 for automatic cars. This model gives both transmission groups the <strong>same weight slope</strong>, but allows their intercepts to differ. We are not including an interaction.</p>
+<p>Each coefficient now describes a comparison <strong>holding the other predictor fixed</strong>. For example, the transmission coefficient compares the predicted means of manual and automatic cars <strong>at the same weight</strong>.</p>
 </div>
-<div id="validation-choose-a-logistic-specification" class="section level2">
-<h2>1. Validation: choose a logistic specification</h2>
-<div id="worked-example-one-round" class="section level3">
-<h3>Worked example: one round</h3>
-<pre class="r"><code>fit_rows &lt;- training[fold_id != 1, ]
-validation &lt;- training[fold_id == 1, ]
-fit &lt;- glm(diagnosis ~ radius_mean + texture_mean,
-           family = binomial(), data = fit_rows)
-probability &lt;- predict(fit, validation, type = &quot;response&quot;)
-score_predictions(validation$diagnosis, probability)</code></pre>
-<pre><code>##       Brier         AUC    Accuracy Sensitivity Specificity 
-##     0.08463     0.95023     0.87209     0.87500     0.87037</code></pre>
-<p><code>fit_rows</code> supply the coefficients. The probabilities are for the omitted fold; its outcomes enter the assessment after prediction.</p>
+<div id="question-2-accounting-for-weight" class="section level1">
+<h1>Question 2: Accounting for weight</h1>
+<ul>
+<li><strong>Part A:</strong> Fit the model with fuel economy as the outcome and weight and transmission as predictors. Save it as <code>weight_transmission_fit</code> and display its summary. Write the fitted equation and interpret both the weight and manual coefficients. Be explicit about what is held fixed.</li>
+<li><strong>Part B:</strong> Predict mean fuel economy for an automatic car and a manual car, both weighing 3,000 pounds. You may use your equation or the code below. How does the difference between the predictions relate to the manual coefficient? Should individual cars necessarily have these exact fuel economies?</li>
+</ul>
+<pre class="r"><code>same_weight_cars &lt;- data.frame(
+  wt = c(3, 3),
+  transmission = factor(c(&quot;automatic&quot;, &quot;manual&quot;),
+                         levels = levels(cars$transmission))
+)
+
+same_weight_cars$predicted_mpg &lt;- predict(
+  weight_transmission_fit, newdata = same_weight_cars
+)
+same_weight_cars</code></pre>
+<ul>
+<li><strong>Part C:</strong> Compare the manual coefficient and its p-value with the transmission-only model. How has the conclusion at <span class="math inline">\(\alpha=.05\)</span> changed? A classmate says, “One model says transmission matters and the other says it doesn’t, so one must be wrong.” Explain how the two coefficients answer different questions. Use your plot and summary from Question 1 to support your explanation.</li>
+<li><strong>Part D:</strong> Run the code below to plot the predictions from your combined model. Compare the two lines where the groups’ weight ranges overlap. How does this picture help explain the manual coefficient? Does a nonsignificant coefficient prove that the population difference is zero?</li>
+</ul>
+<pre class="r"><code># Save the fitted predictions alongside the original observations.
+car_predictions &lt;- cars %&gt;%
+  mutate(predicted_mpg = fitted(weight_transmission_fit))
+
+ggplot(car_predictions, aes(wt, mpg, color = transmission)) +
+  geom_point() +
+  geom_line(aes(y = predicted_mpg, group = transmission)) +
+  labs(x = &quot;Weight (1,000 pounds)&quot;, y = &quot;Fuel economy (mpg)&quot;,
+       color = &quot;Transmission&quot;)</code></pre>
+<p>The lines come from the <strong>saved model</strong>. Adding <code>geom_smooth(method = lm)</code> separately for each transmission group would estimate two slopes rather than the common slope in our additive model.</p>
 </div>
-<div id="worked-example-repeat-the-comparison-across-folds" class="section level3">
-<h3>Worked example: repeat the comparison across folds</h3>
-<pre class="r"><code>formulas &lt;- list(
-  Additive = diagnosis ~ radius_mean + texture_mean,
-  Interaction = diagnosis ~ radius_mean * texture_mean)
-logistic_cv &lt;- cv_logistic(training, fold_id, formulas)
-show_cv(logistic_cv)</code></pre>
-<table>
-<thead>
-<tr class="header">
-<th align="left">Candidate</th>
-<th align="right">Mean validation Brier</th>
-<th align="right">Mean fold AUC</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td align="left">Additive</td>
-<td align="right">0.0818</td>
-<td align="right">0.952</td>
-</tr>
-<tr class="even">
-<td align="left">Interaction</td>
-<td align="right">0.0811</td>
-<td align="right">0.950</td>
-</tr>
-</tbody>
-</table>
-<pre class="r"><code>logistic_name &lt;- logistic_cv$best$Candidate
-logistic_formula &lt;- formulas[[logistic_name]]</code></pre>
-<p>The helper repeats fitting, prediction, and scoring inside each fold. The selected specification will later be fitted using <strong>all</strong> training samples; we do not retain the fit from the easiest fold or average the coefficient estimates.</p>
+<div id="comparing-models" class="section level1">
+<h1>Comparing models</h1>
+<p>We now have two questions we could ask about the combined model:</p>
+<ul>
+<li><strong>Overall F-test:</strong> Do weight and transmission, taken together, help describe mean fuel economy? This tests whether both non-intercept coefficients are zero, comparing with an intercept-only model.</li>
+<li><strong>Nested F-test:</strong> Does transmission add information after weight is already included? This compares a weight-only model with the weight-plus-transmission model.</li>
+</ul>
+<p>Use <code>summary()</code> for the overall test. To compare nested models, use <code>anova(reduced_model, full_model)</code>, putting the smaller model first. Both models must use the same outcome and observations.</p>
 </div>
-<div id="your-turn" class="section level3">
-<h3>Your turn</h3>
-<p><strong>1.1</strong> Add a model with a quadratic radius term, keeping texture. Compare all three specifications on the same folds. State which you would carry forward using Brier score, and how compelling the numerical difference looks.</p>
-<pre class="r"><code>formulas$Quadratic &lt;- diagnosis ~ radius_mean +
-  I(radius_mean^2) + texture_mean
-# Repeat the validation call, inspect it, and update the chosen formula.</code></pre>
-<p><strong>Response:</strong></p>
-<p><strong>1.2</strong> A sample in fold 3 helps fit predictions for fold 1. Does that invalidate its own fold-3 validation prediction? Explain briefly. Also explain why we refit the chosen specification on all training observations.</p>
-<p><strong>Response:</strong></p>
-</div>
-</div>
-<div id="knn-scaling-and-neighborhood-size" class="section level2">
-<h2>2. kNN: scaling and neighborhood size</h2>
-<div id="worked-example-one-round-1" class="section level3">
-<h3>Worked example: one round</h3>
-<pre class="r"><code>fit_rows &lt;- training[fold_id != 1, ]
-validation &lt;- training[fold_id == 1, ]
-x_fit &lt;- as.matrix(fit_rows[, vars2])
-x_new &lt;- as.matrix(validation[, vars2])
-center &lt;- colMeans(x_fit)
-spread &lt;- apply(x_fit, 2, sd)
-z_fit &lt;- scale(x_fit, center = center, scale = spread)
-z_new &lt;- scale(x_new, center = center, scale = spread)
-label &lt;- class::knn(z_fit, z_new, cl = fit_rows$diagnosis,
-                    k = 5, prob = TRUE)
-share &lt;- attr(label, &quot;prob&quot;)
-probability &lt;- ifelse(label == &quot;M&quot;, share, 1 - share)</code></pre>
-<p>The fitting means and SDs transform both groups. <code>prob=TRUE</code> reports the winning class’s vote share, so the last line converts it to the probability of malignant. The helper <code>fit_predict_knn()</code> performs these same steps.</p>
-</div>
-<div id="worked-example-tune-k" class="section level3">
-<h3>Worked example: tune k</h3>
-<pre class="r"><code>knn_vars &lt;- vars2
-k_values &lt;- c(1, 3, 5, 9, 15, 25, 75)
-knn_cv &lt;- cv_knn(training, fold_id, knn_vars, k_values)
-show_cv(knn_cv)</code></pre>
-<table>
-<thead>
-<tr class="header">
-<th align="left">Candidate</th>
-<th align="right">Mean validation Brier</th>
-<th align="right">Mean fold AUC</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td align="left">1</td>
-<td align="right">0.1338</td>
-<td align="right">0.857</td>
-</tr>
-<tr class="even">
-<td align="left">3</td>
-<td align="right">0.1007</td>
-<td align="right">0.906</td>
-</tr>
-<tr class="odd">
-<td align="left">5</td>
-<td align="right">0.0988</td>
-<td align="right">0.911</td>
-</tr>
-<tr class="even">
-<td align="left">9</td>
-<td align="right">0.0919</td>
-<td align="right">0.928</td>
-</tr>
-<tr class="odd">
-<td align="left">15</td>
-<td align="right">0.0823</td>
-<td align="right">0.942</td>
-</tr>
-<tr class="even">
-<td align="left">25</td>
-<td align="right">0.0816</td>
-<td align="right">0.948</td>
-</tr>
-<tr class="odd">
-<td align="left">75</td>
-<td align="right">0.0860</td>
-<td align="right">0.950</td>
-</tr>
-</tbody>
-</table>
-<pre class="r"><code>knn_k &lt;- as.integer(knn_cv$best$Candidate)</code></pre>
-<p>Each candidate repeats scaling inside each fitting fold. The two-predictor choice is specific to these predictors, folds, and candidate values.</p>
-</div>
-<div id="your-turn-1" class="section level3">
-<h3>Your turn</h3>
-<p><strong>2.1</strong> Expand to all 20 predictors and repeat the comparison using the same folds and k values. Compare the best validation Brier scores and selected k. Choose a predictor set to carry forward and update <code>knn_vars</code>, <code>knn_cv</code>, and <code>knn_k</code> accordingly.</p>
-<pre class="r"><code>knn_expanded &lt;- cv_knn(training, fold_id, vars20, k_values)
-# Compare with knn_cv. Update your choice for the later comparison.</code></pre>
-<p><strong>Response:</strong></p>
-<p><strong>2.2</strong> Why must scaling be learned separately inside each fitting round? Why might changing predictor units affect kNN even though it adds no information?</p>
-<p><strong>Response:</strong></p>
-<p><em>Optional:</em> At fixed k = 15, compare the 20-predictor procedure with and without standardization using <code>cv_knn(..., k_values=15, standardize=FALSE)</code>. This isolates preprocessing from the choice of k.</p>
-</div>
-</div>
-<div id="trees-choose-complexity" class="section level2">
-<h2>3. Trees: choose complexity</h2>
-<div id="worked-example-fit-and-prune-a-tree" class="section level3">
-<h3>Worked example: fit and prune a tree</h3>
-<pre class="r"><code>fit_rows &lt;- training[fold_id != 1, ]
-validation &lt;- training[fold_id == 1, ]
-tree_vars &lt;- vars20
-tree_formula &lt;- reformulate(tree_vars, response = &quot;diagnosis&quot;)
-large_tree &lt;- rpart::rpart(tree_formula, data = fit_rows,
-  method = &quot;class&quot;,
-  control = rpart::rpart.control(cp = 0, minbucket = 5, xval = 0))
-small_tree &lt;- rpart::prune(large_tree, cp = .01)
-probability &lt;- predict(small_tree, validation,
-                       type = &quot;prob&quot;)[, &quot;M&quot;]</code></pre>
-<p>A tree divides predictor space using a sequence of splits. Larger <code>cp</code> values favor simpler pruned trees. <code>minbucket=5</code> fixes a minimum leaf size for this example. We set <code>xval=0</code> because we are supplying our own common folds, rather than using rpart’s separate built-in CV assessment.</p>
-</div>
-<div id="worked-example-validate-the-pruning-choice" class="section level3">
-<h3>Worked example: validate the pruning choice</h3>
-<pre class="r"><code>cp_values &lt;- c(.001, .005, .01, .03, .08)
-tree_cv &lt;- cv_tree(training, fold_id, tree_vars, cp_values)
-show_cv(tree_cv)</code></pre>
-<table>
-<thead>
-<tr class="header">
-<th align="left">Candidate</th>
-<th align="right">Mean validation Brier</th>
-<th align="right">Mean fold AUC</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td align="left">0.001</td>
-<td align="right">0.0500</td>
-<td align="right">0.956</td>
-</tr>
-<tr class="even">
-<td align="left">0.005</td>
-<td align="right">0.0500</td>
-<td align="right">0.956</td>
-</tr>
-<tr class="odd">
-<td align="left">0.01</td>
-<td align="right">0.0475</td>
-<td align="right">0.953</td>
-</tr>
-<tr class="even">
-<td align="left">0.03</td>
-<td align="right">0.0492</td>
-<td align="right">0.948</td>
-</tr>
-<tr class="odd">
-<td align="left">0.08</td>
-<td align="right">0.0652</td>
-<td align="right">0.922</td>
-</tr>
-</tbody>
-</table>
-<pre class="r"><code>tree_cp &lt;- as.numeric(tree_cv$best$Candidate)</code></pre>
-<p>For every candidate, tree construction and pruning use only that round’s fitting rows. No standardization is required for these ordinary axis-aligned splits.</p>
-</div>
-<div id="your-turn-2" class="section level3">
-<h3>Your turn</h3>
-<p><strong>3.1</strong> Repeat the validation comparison using only <code>vars2</code>. Compare its best Brier score with the 20-predictor tree. Choose a set to carry forward and update <code>tree_vars</code>, <code>tree_cv</code>, and <code>tree_cp</code> if needed.</p>
-<pre class="r"><code>tree_two &lt;- cv_tree(training, fold_id, vars2, cp_values)
-# Compare results and retain your chosen predictor set and cp.</code></pre>
-<p><strong>Response:</strong></p>
-<p><strong>3.2</strong> After fixing the specification, fit it on all training observations and plot it. Write one root-to-leaf rule in words and explain its leaf probability. Do not interpret every branch.</p>
-<pre class="r"><code>chosen_tree &lt;- rpart::rpart(
-  reformulate(tree_vars, response = &quot;diagnosis&quot;),
-  data = training, method = &quot;class&quot;,
-  control = rpart::rpart.control(cp = 0, minbucket = 5, xval = 0))
-chosen_tree &lt;- rpart::prune(chosen_tree, cp = tree_cp)
-plot(chosen_tree, uniform = TRUE, margin = .12)
-text(chosen_tree, use.n = TRUE, cex = .7)</code></pre>
-<p><strong>Response:</strong></p>
-</div>
-</div>
-<div id="random-forests-compare-another-tuning-choice" class="section level2">
-<h2>4. Random forests: compare another tuning choice</h2>
-<div id="worked-example-fit-one-forest" class="section level3">
-<h3>Worked example: fit one forest</h3>
-<pre class="r"><code>fit_rows &lt;- training[fold_id != 1, ]
-validation &lt;- training[fold_id == 1, ]
-forest_vars &lt;- vars20
-forest_nodesize &lt;- 5
-set.seed(354)
-forest &lt;- randomForest::randomForest(
-  x = fit_rows[, forest_vars], y = fit_rows$diagnosis,
-  ntree = 500, mtry = 4, nodesize = forest_nodesize)
-probability &lt;- predict(forest, validation[, forest_vars],
-                       type = &quot;prob&quot;)[, &quot;M&quot;]</code></pre>
-<p>A forest combines many trees. <code>mtry</code> is the number of predictors considered as candidates at a split; it does not select one permanent subset for the forest. We hold <code>ntree=500</code> fixed and compare a short list of mtry values. These tree-based models do not require the kNN standardization step.</p>
-</div>
-<div id="worked-example-validate-mtry" class="section level3">
-<h3>Worked example: validate mtry</h3>
-<pre class="r"><code>mtry_values &lt;- c(2, 4, 8)
-forest_cv &lt;- cv_forest(training, fold_id, forest_vars,
-  mtry_values, nodesize = forest_nodesize, ntree = 500)
-show_cv(forest_cv)</code></pre>
-<table>
-<thead>
-<tr class="header">
-<th align="left">Candidate</th>
-<th align="right">Mean validation Brier</th>
-<th align="right">Mean fold AUC</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td align="left">2</td>
-<td align="right">0.0302</td>
-<td align="right">0.991</td>
-</tr>
-<tr class="even">
-<td align="left">4</td>
-<td align="right">0.0302</td>
-<td align="right">0.992</td>
-</tr>
-<tr class="odd">
-<td align="left">8</td>
-<td align="right">0.0302</td>
-<td align="right">0.988</td>
-</tr>
-</tbody>
-</table>
-<pre class="r"><code>forest_mtry &lt;- as.integer(forest_cv$best$Candidate)</code></pre>
-<p>These are held-out fold scores, not the package’s out-of-bag error summary. The helper fixes seeds so we can reproduce the example.</p>
-</div>
-<div id="your-turn-3" class="section level3">
-<h3>Your turn</h3>
-<p><strong>4.1</strong> Repeat the mtry comparison with <code>nodesize=10</code>. Does the best validation Brier score support changing leaf size? Keep your choice in <code>forest_nodesize</code>, <code>forest_cv</code>, and <code>forest_mtry</code> for the final comparison.</p>
-<pre class="r"><code>forest_larger_leaves &lt;- cv_forest(
-  training, fold_id, forest_vars, mtry_values,
-  nodesize = 10, ntree = 500)
-# Compare with forest_cv before choosing what to retain.</code></pre>
-<p><strong>Response:</strong></p>
-<p><strong>4.2</strong> Explain the roles of mtry, nodesize, and ntree. If two candidates have nearly identical validation scores, how strongly should we favor the one with the smaller score?</p>
-<p><strong>Response:</strong></p>
-</div>
-</div>
-<div id="choose-refit-and-assess" class="section level2">
-<h2>5. Choose, refit, and assess</h2>
-<div id="bring-the-validation-results-together" class="section level3">
-<h3>Bring the validation results together</h3>
-<p>This table uses the choices currently stored by the preceding sections. If you carry a <strong>Your turn</strong> choice forward, update its variables and CV object before building this table.</p>
-<pre class="r"><code>comparison &lt;- data.frame(
-  Method = c(&quot;Logistic&quot;, &quot;kNN&quot;, &quot;Tree&quot;, &quot;Forest&quot;),
-  Predictors = c(length(all.vars(logistic_formula)) - 1,
-    length(knn_vars), length(tree_vars), length(forest_vars)),
-  Setting = c(logistic_name, paste(&quot;k&quot;, knn_k),
-    paste(&quot;cp&quot;, tree_cp),
-    paste(&quot;mtry&quot;, forest_mtry, &quot;/ nodesize&quot;, forest_nodesize)),
-  CV_Brier = c(logistic_cv$best$Brier, knn_cv$best$Brier,
-    tree_cv$best$Brier, forest_cv$best$Brier),
-  CV_AUC = c(logistic_cv$best$AUC, knn_cv$best$AUC,
-    tree_cv$best$AUC, forest_cv$best$AUC))
-knitr::kable(comparison, digits = c(0, 0, 0, 4, 3),
-             row.names = FALSE)</code></pre>
-<table>
-<thead>
-<tr class="header">
-<th align="left">Method</th>
-<th align="right">Predictors</th>
-<th align="left">Setting</th>
-<th align="right">CV_Brier</th>
-<th align="right">CV_AUC</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td align="left">Logistic</td>
-<td align="right">2</td>
-<td align="left">Interaction</td>
-<td align="right">0.0811</td>
-<td align="right">0.950</td>
-</tr>
-<tr class="even">
-<td align="left">kNN</td>
-<td align="right">2</td>
-<td align="left">k 25</td>
-<td align="right">0.0816</td>
-<td align="right">0.948</td>
-</tr>
-<tr class="odd">
-<td align="left">Tree</td>
-<td align="right">20</td>
-<td align="left">cp 0.01</td>
-<td align="right">0.0475</td>
-<td align="right">0.953</td>
-</tr>
-<tr class="even">
-<td align="left">Forest</td>
-<td align="right">20</td>
-<td align="left">mtry 8 / nodesize 5</td>
-<td align="right">0.0302</td>
-<td align="right">0.988</td>
-</tr>
-</tbody>
-</table>
-<p><strong>5.1 Before using final test outcomes</strong>, record two methods to assess and a short justification. State the predictor sets, tuning settings, primary measure, and classification cutoff. We use .50 below. Different predictor sets mean the comparison changes information as well as method.</p>
-<p><strong>Record your choices here:</strong></p>
-</div>
-<div id="prepare-the-chosen-procedures-using-all-training-data" class="section level3">
-<h3>Prepare the chosen procedures using all training data</h3>
-<p>The code below is complete, but the final assessment is initially off. Replace the example method names with your two choices. When your choices are recorded, change <code>run_final_test</code> to <code>TRUE</code>. Keep the rule fixed afterward.</p>
-<pre class="r"><code>chosen_methods &lt;- c(&quot;kNN&quot;, &quot;Forest&quot;)
-cutoff &lt;- .50
-run_final_test &lt;- FALSE</code></pre>
-<pre class="r"><code>final_results &lt;- data.frame()
-for (method in chosen_methods) {
-  probability &lt;- switch(method,
-    Logistic = fit_predict_logistic(
-      training, final_test, logistic_formula),
-    kNN = fit_predict_knn(
-      training, final_test, knn_vars, knn_k),
-    Tree = fit_predict_tree(
-      training, final_test, tree_vars, tree_cp),
-    Forest = fit_predict_forest(
-      training, final_test, forest_vars, forest_mtry,
-      nodesize = forest_nodesize, ntree = 500))
-  scores &lt;- score_predictions(final_test$diagnosis,
-                              probability, cutoff)
-  final_results &lt;- rbind(final_results,
-    data.frame(Method = method, t(scores), row.names = NULL))
-}
-knitr::kable(final_results, digits = 4, row.names = FALSE)</code></pre>
-<p>These functions fit the selected specification on all training observations. For kNN they also relearn scaling from all training observations and retain those reference cases; they do not reuse a particular fold’s reference data. For trees and forests they build new fitted objects using the selected settings.</p>
-<p><strong>5.2</strong> Report the two methods’ final Brier scores, AUCs, sensitivities, and specificities. Interpret one AUC and describe one practical trade-off in errors. Compare with validation without expecting the test scores to be uniformly worse. Do not change your settings after seeing these results.</p>
-<p><strong>Response:</strong></p>
-</div>
-<div id="a-small-final-product" class="section level3">
-<h3>A small final product</h3>
-<p>Keep a comparison table and a short paragraph that identifies your choices, uses the chosen performance criterion, and states one limitation. You do not need to explain every coefficient, branch, or predictor to compare procedures.</p>
-</div>
-</div>
-<div id="reference" class="section level2">
-<h2>Reference</h2>
-<p>Data: <a href="https://doi.org/10.24432/C5DW2B">Wisconsin Diagnostic Breast Cancer, UCI</a>, by W. H. Wolberg, W. N. Street, and O. L. Mangasarian. The teaching version retains the mean and worst summaries; omitted SE variables and ID are never predictors.</p>
-<p>R documentation: <a href="https://stat.ethz.ch/R-manual/R-devel/library/class/html/knn.html">class::knn</a>, <a href="https://stat.ethz.ch/R-manual/R-devel/library/rpart/html/rpart.html">rpart</a>, and <a href="https://search.r-project.org/CRAN/refmans/randomForest/html/randomForest.html">randomForest</a>.</p>
+<div id="question-3-does-the-addition-help" class="section level1">
+<h1>Question 3: Does the addition help?</h1>
+<ul>
+<li><strong>Part A:</strong> Fit a weight-only model, save it as <code>weight_fit</code>, and display its summary. Compare its <span class="math inline">\(R^2\)</span> and residual standard error with those of <code>weight_transmission_fit</code>. Does adding transmission noticeably improve the fit? Is an increase in ordinary <span class="math inline">\(R^2\)</span> alone enough to justify keeping an additional predictor?</li>
+<li><strong>Part B:</strong> Find the <strong>overall F-test</strong> in <code>summary(weight_transmission_fit)</code>. State its null hypothesis and give a conclusion. Does rejecting this null establish that <strong>both</strong> predictors contribute after accounting for the other?</li>
+<li><strong>Part C:</strong> Run the comparison below. State the null hypothesis and use the p-value in the second row to draw a conclusion. Explain why this result can differ from the overall F-test in Part B. What does this nested test have in common with the manual coefficient’s t-test?</li>
+</ul>
+<pre class="r"><code>anova(weight_fit, weight_transmission_fit)</code></pre>
 </div>
 
 
@@ -2057,11 +1656,6 @@ $(document).ready(function () {
 </script>
 
 <!-- code folding -->
-<script>
-$(document).ready(function () {
-  window.initializeCodeFolding("show" === "show");
-});
-</script>
 
 <script>
 $(document).ready(function ()  {
@@ -2086,7 +1680,7 @@ $(document).ready(function ()  {
       scrollTo: 0
     };
     options.showAndHide = true;
-    options.smoothScroll = true;
+    options.smoothScroll = false;
 
     // tocify
     var toc = $("#TOC").tocify(options).data("toc-tocify");

@@ -49,8 +49,21 @@ fractal_dimension_mean, radius_worst, texture_worst, perimeter_worst,
 area_worst, smoothness_worst, compactness_worst, concavity_worst,
 concave_points_worst, symmetry_worst, fractal_dimension_worst.
 
-REPRODUCTION
-The lecture R script reads the original UCI source online and skips unwanted
-columns at import. Once this CSV is posted, students can read it directly.
-Do not use row numbers as predictors. Training/test splits and validation
-folds are made by the lecture R script rather than encoded in this dataset.
+PREPARATION AND REPRODUCTION
+Preparation script: ~/courses/data/wisconsin_breast_cancer/prepare.R
+Run from any directory:
+  Rscript ~/courses/data/wisconsin_breast_cancer/prepare.R
+Optional argument: an alternative output directory, for example /tmp/wdbc-check.
+
+The script downloads the original UCI data, keeps diagnosis and the ten mean
+and ten worst columns, assigns readable column names, checks dimensions,
+outcome counts, missingness, and finite numeric measurements, then writes
+this CSV into ~/gitsite/data. Original row order and retained numeric values
+are preserved. No rows are removed, no values imputed, and no standardization,
+centering, transformations, predictor screening, or data-dependent selection
+are performed. The teaching feature subset was decided before model fitting.
+
+This prepared dataset is class-agnostic. For modeling, set diagnosis levels
+explicitly (B, M) and learn any scaling from the fitting observations.
+Train/test splits and CV folds belong to analyses, not the shared data file.
+See wisconsin_breast_cancer_provenance.txt for source and output checksums.

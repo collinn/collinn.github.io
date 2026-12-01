@@ -1,0 +1,323 @@
+---
+title: "Validation Workbook -- Cross Validation"
+author: "STA 350"
+output:
+  html_document:
+    toc: true
+    number_sections: false
+    self_contained: true
+  pdf_document:
+    toc: false
+    latex_engine: pdflatex
+    highlight: monochrome
+fontsize: 10pt
+geometry: margin=0.8in
+header-includes:
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\},breaklines,samepage=true,fontsize=\small}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = TRUE,
+  error = FALSE, fig.align = "center")
+options(width = 65, digits = 4)
+```
+
+We will work through cross-validation for **one model**, then repeat the procedure
+for a second model. Our question is whether the additive logistic model or
+the spline logistic model better predicts a machine's probability of failure.
+We will compare them using validation Brier scores, then assess the chosen
+model on the test data.
+
+All of the analysis code is included here. We will start with an additive example, 
+all of which runs when the file is knit. The final sections are reserved for practice, 
+with some placeholder code already in place. Note that these chunks use `eval=FALSE`, 
+meaning they will not run when the document is knit. Once your code is ready, change
+the chunk argument to be `eval=TRUE`. Of course, you can always run each of the chunks
+interactively, regardless of the argument to `eval`.
+
+## Data and packages
+
+The machine data contain 800 observations. The response `any_failure` is 1
+if the machine had at least one recorded failure and 0 otherwise. Quality,
+environment, and temperature are the predictors. We use the lecture scenario
+in which the temperature setting is available when the prediction is made.
+
+The worked additive analysis uses base R. The spline model uses `splines`,
+which comes with R.
+
+```{r packages}
+library(splines)
+```
+
+When we add packages that need installation, use this pattern. This example
+is not needed for today's Brier calculations and is not run when knitting.
+
+```{r installation-pattern, eval=FALSE}
+if (!require(pROC)) {
+  install.packages("pROC")
+  library(pROC)
+}
+```
+
+```{r data}
+machine <- read.csv(
+  "https://collinn.github.io/data/machine_failures.csv")
+machine$quality <- factor(machine$quality,
+                          levels = c("high", "medium", "low"))
+machine$environment <- factor(machine$environment,
+                              levels = c("harsh", "standard"))
+machine$temp10 <- (machine$temperature - 70) / 10
+```
+
+## 1. Create training and test data
+
+We reserve 25% of each outcome group for the test set. Sampling within the
+failure and no-failure groups keeps their proportions similar in training and
+test. Set a seed so that we can reproduce the split.
+
+```{r train-test}
+set.seed(350)
+no_failure_rows <- which(machine$any_failure == 0)
+failure_rows <- which(machine$any_failure == 1)
+
+train_rows <- c(
+  sample(no_failure_rows, size = 0.75 * length(no_failure_rows)),
+  sample(failure_rows, size = 0.75 * length(failure_rows)))
+
+train <- machine[train_rows, ]
+test <- machine[-train_rows, ]
+c(Training = nrow(train), Test = nrow(test))
+```
+
+The **600 training observations** support fitting and model choice.
+The **200 test observations** are reserved for assessment after that choice.
+For now, work only with `train`.
+
+## 2. Make five folds within training
+
+A fold is a group of training observations that will take a turn being left
+out of fitting. We make five folds of 120 machines each.
+
+First shuffle the training row positions within each outcome group. Assign
+fold labels 1 through 5 repeatedly to those shuffled positions.
+
+```{r folds}
+set.seed(351)
+shuffled_rows <- c(
+  sample(which(train$any_failure == 0)),
+  sample(which(train$any_failure == 1)))
+
+## This creates a fold_id for each one of our training observations
+fold_id <- integer(nrow(train))
+fold_id[shuffled_rows] <- rep(1:5, length.out = nrow(train))
+
+## Verify that each fold has  similar failure proportions
+table(Fold = fold_id, Failure = train$any_failure)
+```
+
+`fold_id` has one value for each row of `train`, in the same row order.
+For example, `fold_id == 1` identifies the rows omitted in the first round.
+We will reuse these same folds for the spline model.
+
+## 3. Work through one fold: additive model
+
+For round 1, fit using folds 2--5 and predict the outcomes in fold 1.
+
+```{r one-fold}
+fitting <- train[fold_id != 1, ]
+validation <- train[fold_id == 1, ]
+
+fit_additive <- glm(
+  any_failure ~ quality + environment + temp10,
+  family = binomial(), data = fitting)
+
+probability <- predict(fit_additive, newdata = validation,
+                       type = "response")
+```
+
+Save the fitted model and its validation predictions together in a **list** so that it is easier to operate on later.
+Note that the prediction data.frame includes row positions within `train`, so that we can
+later restore the original order.
+
+```{r save-one-fold}
+additive_fold1 <- list(
+  model = fit_additive,
+  predictions = data.frame(
+    row = which(fold_id == 1),
+    observed = validation$any_failure,
+    probability = probability))
+
+## Our predictions data includes the original row in `train`, the observed, 
+## and estimated probability
+## Note that the row number we want is in the `row` column, the other row
+## numbers printed refer to their original place in additive_oof
+head(additive_fold1$predictions, 3)
+```
+
+Here is the Brier score for this omitted fold. Smaller is better.
+
+```{r one-fold-brier}
+mean((additive_fold1$predictions$observed -
+      additive_fold1$predictions$probability)^2)
+```
+
+The validation outcomes were not used to fit this model. They enter when we
+assess the predictions.
+
+## 4. Put the same steps in a loop
+
+Here, we loop across each of the folds, saving our results into a list called `additive_results`. Lists are an excellent way for saving arbitrary data structures, as well as operating on them later. 
+
+```{r additive-loop}
+additive_results <- vector("list", 5)
+
+for (fold in 1:5) {
+  fitting <- train[fold_id != fold, ]
+  validation <- train[fold_id == fold, ]
+
+  fit <- glm(any_failure ~ quality + environment + temp10,
+             family = binomial(), data = fitting)
+  probability <- predict(fit, newdata = validation,
+                         type = "response")
+
+  additive_results[[fold]] <- list(
+    model = fit,
+    predictions = data.frame(
+      row = which(fold_id == fold),
+      observed = validation$any_failure,
+      probability = probability))
+}
+```
+
+`additive_results[[1]]` contains round 1's model and prediction table;
+`additive_results[[2]]` contains round 2's, and so on. 
+
+### Extract the out-of-fold predictions with lapply
+
+`lapply()` applies an operation to each element of a list and returns another
+list. Here, we extract only each rounds prediction data.frame and save this to the 
+variable `additive_predictions`. This is a new list, of the same length, where each entry
+is the out-of-fold predictions from each of the folds.
+
+```{r additive-predictions}
+## apply through each element of list and extract only the predictions data.frame
+# recall that this includes the row, observed, and predicted probability
+additive_predictions <- lapply(additive_results, function(result) {
+  result$predictions
+})
+```
+
+
+If we want one table, `do.call(rbind, ...)` stacks the five tables. Sorting
+by `row` restores the order of the training observations.
+
+```{r additive-oof-table}
+## Very useful trick to know here
+additive_oof <- do.call(rbind, additive_predictions)
+
+## Reorder according to the original
+## Note that the row number we want is in the `row` column, the other row
+## numbers printed refer to their original place in additive_oof
+additive_oof <- additive_oof[order(additive_oof$row), ]
+head(additive_oof, 3)
+```
+
+### Calculate the five Brier scores
+
+We now want to determine a Brier score from each of our folds. We can again use
+`lapply()`, applying the same function to each element of our list
+
+```{r additive-brier}
+additive_brier <- lapply(additive_predictions, function(predictions) {
+  mean((predictions$observed - predictions$probability)^2)
+})
+additive_brier
+```
+
+`unlist()` turns that list of numbers into a numeric vector, which we can
+average.
+
+```{r additive-mean}
+mean(unlist(additive_brier))
+```
+
+This is the additive model's **mean validation Brier score**. Because the five
+folds have equal sizes here, it also equals the Brier score computed from all
+600 out-of-fold predictions together.
+
+## 5. Your turn: repeat for the spline model
+
+Repeat Sections 3--4 for the spline model below. Use the same `train` and
+`fold_id`; do not create another split.
+
+```{r spline-formula, eval=FALSE}
+fit <- glm(
+  any_failure ~ quality * ns(temp10, df = 5) + environment,
+  family = binomial(), data = fitting)
+```
+
+Keep the steps explicit, with one model fitted in each round:
+
+1. Work through fold 1, replacing only the model formula.
+2. Copy the loop and save its results in `spline_results`.
+3. Use `lapply()` to create `spline_predictions`.
+4. Use `lapply()` to calculate `spline_brier`.
+5. Report `mean(unlist(spline_brier))`.
+
+The spline is fitted using that round's `fitting` rows. `predict()` carries
+the fitted spline construction into the validation predictions; do not build
+spline columns from all observations beforehand.
+
+```{r spline-work, eval=FALSE}
+# Put your spline analysis here.
+```
+
+Compare the two candidates after completing the exercise:
+
+```{r compare-candidates, eval=FALSE}
+## Change eval to TRUE to run this
+cv_brier <- c(
+  Additive = mean(unlist(additive_brier)),
+  Spline = mean(unlist(spline_brier)))
+cv_brier
+```
+
+**Write your choice:** Which model would you select using validation Brier?
+What does its smaller mean score tell you? These are development results,
+not final test performance.
+
+## 6. Refit your choice and assess the test predictions
+
+Cross-validation helped choose a model specification. Now fit that specification
+again using **all 600 training observations**, rather than keeping a model
+from one fold.
+
+Run **one** of the following two chunks, according to your choice. Both use
+the name `final_fit`; delete the chunk you do not use
+
+```{r final-additive, eval=FALSE}
+final_fit <- glm(
+  any_failure ~ quality + environment + temp10,
+  family = binomial(), data = train)
+```
+
+```{r final-spline, eval=FALSE}
+final_fit <- glm(
+  any_failure ~ quality * ns(temp10, df = 5) + environment,
+  family = binomial(), data = train)
+```
+
+Then predict the 200 test observations and compute their Brier score.
+
+```{r final-test, eval=FALSE}
+test_probability <- predict(final_fit, newdata = test,
+                            type = "response")
+test_brier <- mean((test$any_failure - test_probability)^2)
+test_brier
+```
+
+**Report:** Name your selected model, give its mean validation Brier and test
+Brier, and explain what each number assesses. Do not change the selected model
+because the final test result is disappointing; that would use the test sample
+for another development choice.
