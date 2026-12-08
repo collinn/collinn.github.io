@@ -1,0 +1,293 @@
+---
+title: "kNN Workbook"
+author: "STA 350"
+output:
+  html_document:
+    toc: true
+    number_sections: false
+    self_contained: true
+  pdf_document:
+    toc: false
+    latex_engine: pdflatex
+    highlight: monochrome
+fontsize: 10pt
+geometry: margin=0.8in
+header-includes:
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\},breaklines,samepage=true,fontsize=\small}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = TRUE,
+  error = FALSE, fig.align = "center")
+options(width = 65, digits = 4)
+```
+
+
+This workbook will walk through using the `knn()` function from the `class` package for finding k-nearest neighbors. Following our example in class, we will illustrate a case with 2 predictors, reserving space for you to replicate the process with 20. All of the code that is needed is included here; practice and final-test chunks are included with `eval=FALSE` set in the chunk. Change this to `eval=TRUE` when you are ready to knit, or you can run the chunks interactively.  
+
+## 1. Data, packages, and folds
+
+We'll start by installing the `class` package and loading/preparing the Wisconsin diagnostic cancer data. This data has 569 samples, each with predictors based on images of the tumor, along with a diagnosis, where **B = benign; M = malignant.** Malignant is the positive
+outcome.
+
+
+
+```{r packages}
+## Installation of package for knn()
+if (!require(class)) {
+  install.packages("class")
+  library(class)
+}
+
+## Format data for 2 and 20 predictor case
+cancer <- read.csv("https://collinn.github.io/data/wisconsin_breast_cancer.csv")
+cancer$diagnosis <- factor(cancer$diagnosis, levels = c("B", "M"))
+predictors2 <- c("radius_mean", "texture_mean")
+predictors20 <- setdiff(names(cancer), "diagnosis")
+```
+
+We will use the same split and folds throughout these workbooks. Sampling
+within each diagnosis group keeps the outcome proportions similar. `floor()`
+rounds the requested sample sizes down to whole observations.
+
+```{r train-test}
+set.seed(350)
+benign_rows <- which(cancer$diagnosis == "B")
+malignant_rows <- which(cancer$diagnosis == "M")
+train_rows <- c(
+  sample(benign_rows, floor(.75 * length(benign_rows))),
+  sample(malignant_rows, floor(.75 * length(malignant_rows))))
+train <- cancer[train_rows, ]
+test <- cancer[-train_rows, ]
+```
+
+The 426 training observations support fitting and model choice. Keep the 143
+test observations separate until those choices have been made. As before, we construct the folds by shuffling the rows and assigning to each of them values 1--5. 
+
+```{r folds}
+set.seed(351)
+shuffled_rows <- c(
+  sample(which(train$diagnosis == "B")),
+  sample(which(train$diagnosis == "M")))
+fold_id <- integer(nrow(train))
+fold_id[shuffled_rows] <- rep(1:5, length.out = nrow(train))
+table(Fold = fold_id, Diagnosis = train$diagnosis)
+```
+
+The validation folds have 85 or 86 observations. Reuse `fold_id` when
+comparing settings; do not make a different set of folds for each candidate.
+
+## 2. Work through one fold
+
+Just as before, we start with using folds 2--5 for fitting and predict fold 1. We begin with two predictors and our hyperparameter `k=15`.
+
+Just as before, we'll start by doing the first fold individually to illustrate the steps, using folds 2--5 for fitting and fold 1 for prediction validation. For this iteration, we will evaluate KNN with the hyperparameter $k=15$. 
+
+**NOTE:** Note that when we create `x_fit` and `x_new`, we are *only* including the predictors. These will be used to establish the neighbors by distance, so we need to be sure to not include our outcome
+
+As KNN is sensitive to scaling, we need to center and scale *within* our validation iteration, retaining `center` and `scale` from the fitting data to then scale the validation data. 
+
+```{r one-fold-scaling}
+## Grab fold 1
+fitting <- train[fold_id != 1, ]
+validation <- train[fold_id == 1, ]
+predictors <- predictors2
+
+## Retain fitting and validation data with determined predictors
+x_fit <- as.matrix(fitting[, predictors])
+x_new <- as.matrix(validation[, predictors])
+
+## Retain center and spread to scale the fitted and validated dat
+center <- colMeans(x_fit)
+spread <- apply(x_fit, 2, sd)
+z_fit <- scale(x_fit, center = center, scale = spread)
+z_new <- scale(x_new, center = center, scale = spread)
+```
+
+The `knn()` function takes a few arguments we need to know:
+
+  - `train` and `test` take the training and validation datasets
+  - `cl` is a factor of classifications for the training set. This is necessary since `train` and `test` only include the predictors
+  - `k` is the number of neighbors to evaluate
+  - `prob = TRUE` specifies whether or not the estimated probabilities for each prediction should be returned as an attribute. Generally, we want this to be true. **An important note:** this returns the predicted probability for the *winning class*.  A benign winner with share .8 has malignant score .2. Convert to malignant probability before computing Brier score.
+
+```{r one-fold-knn}
+label <- knn(train = z_fit, test = z_new,
+             cl = fitting$diagnosis, k = 15, prob = TRUE)
+
+## Extract probabilities
+share <- attr(label, "prob")
+
+## Note that row one has 60% of being M
+## row 2 has 86% of being B (or 1 - 0.86 of being M)
+head(data.frame(label, share), n = 5)
+
+## If M, use share, otherwise do 1 minus
+probability <- ifelse(label == "M", share, 1 - share)
+```
+
+As before, following a validation we need to retain relevant information to be able to compare. In this case, we should retain information about the number of neighbors ($k = 15$), the fold number, as well as an estimate of our Brier score (or whichever other metric we choose to use). You may also choose to retain the out-of-fold predictions if we wished to use them to find an appropriate cutoff for obtaining sensitivity/specificity
+
+**Note:** In general, since we are saving our results as a list, there is no reason to not include things you may eventually need. In particular, we could compute our Brier score within each fold, retaining only the score between validation rounds OR we could save all of the information and compute the metrics after performing CV. The latter is generally preferred, at the expense of slightly more complex data structures
+
+```{r}
+## List of things I'd probably save
+# - k, fold id for rows, observed validation values and predicted probabilites
+knn_fold1 <- list(
+  k = 15, 
+  predictions = data.frame(row = which(fold_id == 1), 
+                           observed = as.integer(validation$diagnosis == "M"), 
+                           probability = probability, row.names = NULL)
+)
+
+## Use this to predict Brier score
+mean((knn_fold1$predictions$observed - knn_fold1$predictions$probability)^2)
+```
+
+
+## 3. Repeat across folds and candidate k values
+
+Above we performed a single validation for $k = 15$. We still need to repeat this for each of the other folds. Additionally, we need to compute this for other candidate values of $k$. In thinking about how to organize this, consider that:
+
+  - Each $k$ will be associated with a list of length 5, containing validation info
+  - We need a list for each candidate $k$ to retain the results of that validation
+
+We can do this most simply with a set of nested loops. On the outside loop we will consider each fo the $k$ values. The inside loop will then run cross validation for each $k$, saving the results into a list as before. Our final product, `knn_results`, will be a list of lists
+
+```{r knn-loop}
+## Candidate k values
+k_values <- c(3, 10, 15, 25)
+
+## A list with elements for each k
+knn_results <- vector("list", length(k_values))
+
+## Indexing with characters/names avoids confusion between indexing
+# and k-values. This allows us to loop through 3, 10, 15, 25 instead of 1,2,3, 4
+names(knn_results) <- as.character(k_values)
+
+# for k in (3, 10, 15, 25)...
+for (k in k_values) {
+  fold_results <- vector("list", 5)
+  for (fold in 1:5) {
+    fitting <- train[fold_id != fold, ]
+    validation <- train[fold_id == fold, ]
+
+    x_fit <- as.matrix(fitting[, predictors])
+    x_new <- as.matrix(validation[, predictors])
+    center <- colMeans(x_fit)
+    spread <- apply(x_fit, 2, sd)
+    z_fit <- scale(x_fit, center = center, scale = spread)
+    z_new <- scale(x_new, center = center, scale = spread)
+
+    label <- knn(train = z_fit, test = z_new,
+      cl = fitting$diagnosis, k = k, prob = TRUE)
+    share <- attr(label, "prob")
+    probability <- ifelse(label == "M", share, 1 - share)
+
+    fold_results[[fold]] <- list(
+      k = k,
+      predictions = data.frame(
+        row = which(fold_id == fold),
+        observed = as.integer(validation$diagnosis == "M"),
+        probability = probability, row.names = NULL))
+  }
+  knn_results[[as.character(k)]] <- fold_results
+}
+```
+
+For example, `knn_results[["15"]][[1]]` contains round 1's results with
+`k=15`. Quotation marks select the entry **named** `"15"`, rather than the
+fifteenth entry.
+
+## 4. Extract predictions and compare Brier scores
+
+Lists remain the most versitle way to manage complex data structures in R. As we now have a list of each of our values of $k$, embedded within each a list of validation results, we can use `lapply()` to construct our Brier scoire
+
+```{r candidate-brier}
+knn_brier <- lapply(knn_results, function(fold_results) {
+  scores <- lapply(fold_results, function(result) {
+    predictions <- result$predictions
+    mean((predictions$observed - predictions$probability)^2)
+  })
+  unlist(scores)
+})
+## Each of the Brier scores for each value k
+knn_brier
+
+## Mean value of each (sapply is like lapply but will reduce to a vector)
+cv_brier <- sapply(knn_brier, mean)
+
+## Alternatively could lapply and unlist
+#cv_brier <- lapply(knn_brier, mean)
+#cv_brier <- unlist(cv_brier)
+
+## Which k associated with min brier score?
+chosen_k <- k_values[which.min(cv_brier)]
+chosen_k
+```
+
+Based on this, we would have our final value of $k$. We then use the full training data to fit the model and assess performance on the test data. 
+
+### Bonus
+
+Ggplots, like lists, are objects in R that can be saved and manipulated, meaning we can loop through each of our k values, construct a plot of validation performance, and see how they compare
+
+```{r}
+library(ggplot2)
+library(gridExtra) # for arranging ggplots
+
+valid_plots <- lapply(knn_results, function(fold_results) {
+  ## First get the scores from each fold
+  scores <- sapply(fold_results, function(result) {
+    predictions <- result$predictions
+    mean((predictions$observed - predictions$probability)^2)
+  })
+  ## Then construct the plots
+  kval <- fold_results[[1]]$k # retrieve k from first fold
+  df <- data.frame(Fold = 1:5, Brier = scores)
+  ggplot(df, aes(Fold, Brier)) + geom_point() + geom_line() + theme_bw() +
+    labs(title = paste0("Validation for k = ", kval), 
+         xlab = "Fold", 
+         ylab = "Brier Score")
+})
+
+## We have three plots for k = 3, 15, 25
+length(valid_plots)
+
+gridExtra::grid.arrange(grobs = valid_plots, ncol = 2)
+```
+
+
+## 5. Your turn: use all twenty predictors
+
+Repeat the loop and score calculations with `predictors <- predictors20`.
+Keep the same `train`, `fold_id`, and `k_values`. Relearn the scaling within
+each fitting fold.
+
+1. Save the expanded results as `knn20_results`.
+2. Calculate `knn20_brier`, `cv_brier20`, and `chosen_k20`.
+3. Compare the best mean Brier from the two-predictor and twenty-predictor
+   procedures. Did more predictors help? Did the selected `k` change?
+
+```{r expanded-work, eval=FALSE}
+# Put your twenty-predictor analysis here.
+```
+
+Choose both the predictor set and its neighbor count using these development
+results. More predictors need not help every dataset, and the best `k` need
+not stay the same after adding them.
+
+## 6. Refit your choice and assess test predictions
+
+For kNN, refitting means learning scaling from **all training observations**
+and keeping them as the reference neighbors. Set these two lines according
+to your choice; use `predictors20` and `chosen_k20` if you select the expansion.
+
+```{r final-knn, eval=FALSE}
+# once you have chosen your final k, use the full train data to evaluate the test data
+```
+
+**Report:** Your predictor set, chosen `k`, mean validation Brier, and test
+Brier. Explain what each score assesses. The test evaluates the fixed choice;
+it does not choose another `k` for us.

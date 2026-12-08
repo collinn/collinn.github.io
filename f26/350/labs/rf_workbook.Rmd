@@ -1,0 +1,341 @@
+---
+title: "Random Forests Workbook"
+author: "STA 350"
+output:
+  html_document:
+    toc: true
+    number_sections: false
+    self_contained: true
+  pdf_document:
+    toc: false
+    latex_engine: pdflatex
+    highlight: monochrome
+fontsize: 10pt
+geometry: margin=0.8in
+header-includes:
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\},breaklines,samepage=true,fontsize=\small}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = TRUE,
+  error = FALSE, fig.align = "center")
+options(width = 65, digits = 4)
+```
+
+Today we will investigate random forests and bagging using the `randomForest()` function from the `randomForest` package. 
+
+
+## 1. Data, packages, and folds
+
+The package and data setup are identical to what we had before. By using the same seed, we can ensure we have both the same test/train split, as well as the same fold allocation within the training data. 
+
+```{r packages}
+## Install and load randomForest package
+if (!require(randomForest)) {
+  install.packages("randomForest")
+  library(randomForest)
+}
+
+cancer <- read.csv(
+  "https://collinn.github.io/data/wisconsin_breast_cancer.csv")
+cancer$diagnosis <- factor(cancer$diagnosis, levels = c("B", "M"))
+predictors2 <- c("radius_mean", "texture_mean")
+predictors20 <- setdiff(names(cancer), "diagnosis")
+
+set.seed(350)
+benign_rows <- which(cancer$diagnosis == "B")
+malignant_rows <- which(cancer$diagnosis == "M")
+train_rows <- c(
+  sample(benign_rows, floor(.75 * length(benign_rows))),
+  sample(malignant_rows, floor(.75 * length(malignant_rows))))
+train <- cancer[train_rows, ]
+test <- cancer[-train_rows, ]
+
+set.seed(351)
+shuffled_rows <- c(
+  sample(which(train$diagnosis == "B")),
+  sample(which(train$diagnosis == "M")))
+fold_id <- integer(nrow(train))
+fold_id[shuffled_rows] <- rep(1:5, length.out = nrow(train))
+table(Fold = fold_id, Diagnosis = train$diagnosis)
+```
+
+
+## 2. Work through one fold
+
+`mtry` is the number of predictors considered at each split. `ntree` is the
+number of trees combined in the forest. We begin with `mtry=4`, 500 trees,
+and a fixed terminal-node control, `nodesize=5`.
+
+There are three arguments in `randomForest()` to be aware of:
+  
+  - `mtry` determines the number of candidate predictors considered at each split
+  - `ntree` is the number of trees used to build the forest
+  - `nodesize` controls the size of terminal nodes
+  
+Here we use the `x`/`y` interface: `x` contains only predictors and `y`
+contains the observed diagnosis as a factor. The `randomForest()` function
+also supports formula syntax such as `diagnosis ~ .`, as used with `rpart()`.
+
+With `type = "prob"`, `predict()` returns class vote fractions for both
+groups; retain the `"M"` column for malignant, our positive class. These
+scores are the fractions of trees voting for each class, rather than averages
+of terminal-node probabilities. Without `type = "prob"`, the default
+prediction is a class label. Trees do not require scaling just because
+predictors have different numerical units.
+
+```{r one-fold-forest}
+fitting <- train[fold_id != 1, ]
+validation <- train[fold_id == 1, ]
+node_size <- 5
+
+set.seed(354)
+fit <- randomForest(
+  x = fitting[, predictors20], y = fitting$diagnosis,
+  mtry = 4, ntree = 500, nodesize = node_size)
+
+
+probability <- predict(fit, validation[, predictors20],
+                       type = "prob")[, "M"]
+```
+
+Once we have finished, we can save the relevant results in a list: the
+fitted forest and a data frame of observed outcomes and predicted probabilities.
+
+```{r save-one-fold}
+rf_fold1 <- list(
+  model = fit,
+  predictions = data.frame(
+    row = which(fold_id == 1),
+    observed = as.integer(validation$diagnosis == "M"),
+    probability = probability, row.names = NULL))
+```
+
+
+## 3. Repeat for folds and mtry settings
+
+We compare `mtry` values 2, 4, 8, and 20, fixing the other settings. With all
+20 predictors available at every split, `mtry=20` is the bagging case. Each
+candidate gets a list of five fitted forests and prediction tables.
+The variable `node_size`, defined above, controls terminal-node growth.
+
+```{r forest-loop}
+mtry_values <- c(2, 4, 8, 20)
+rf_results <- vector("list", length(mtry_values))
+names(rf_results) <- as.character(mtry_values)
+
+for (mtry in mtry_values) {
+  fold_results <- vector("list", 5)
+  for (fold in 1:5) {
+    fitting <- train[fold_id != fold, ]
+    validation <- train[fold_id == fold, ]
+
+    ## Fixed seeds make the comparison reproducible.
+    set.seed(353 + fold)
+    fit <- randomForest(
+      x = fitting[, predictors20], y = fitting$diagnosis,
+      mtry = mtry, ntree = 500, nodesize = node_size)
+    probability <- predict(fit, validation[, predictors20],
+                           type = "prob")[, "M"]
+
+    fold_results[[fold]] <- list(
+      model = fit,
+      predictions = data.frame(
+        row = which(fold_id == fold),
+        observed = as.integer(validation$diagnosis == "M"),
+        probability = probability, row.names = NULL))
+  }
+  rf_results[[as.character(mtry)]] <- fold_results
+}
+```
+
+
+## 4. Extract predictions and compare Brier scores
+
+Use `lapply()` to extract the five prediction tables for `mtry=4`:
+
+```{r predictions}
+rf4_predictions <- lapply(rf_results[["4"]], function(result) {
+  result$predictions
+})
+head(rf4_predictions[[1]], 3)
+```
+
+Calculate fold Brier scores for each candidate, then average them.
+
+```{r candidate-brier}
+rf_brier <- lapply(rf_results, function(fold_results) {
+  scores <- lapply(fold_results, function(result) {
+    predictions <- result$predictions
+    mean((predictions$observed - predictions$probability)^2)
+  })
+  unlist(scores)
+})
+rf_brier[["4"]]
+
+cv_brier <- lapply(rf_brier, mean)
+unlist(cv_brier) # mean validation Brier for each mtry candidate
+chosen_mtry <- mtry_values[which.min(unlist(cv_brier))]
+chosen_mtry # selected number of candidate predictors per split
+```
+
+The selected `mtry` minimizes mean validation Brier for these candidates.
+Small score differences need not represent important differences in
+performance.
+
+## 5. Your turn: change the terminal-node control
+
+Repeat the comparison with `node_size=10`, keeping the same data, folds,
+`mtry_values`, and seeds. This setting generally limits how far individual
+trees grow.
+
+1. Set `node_size <- 10`, copy the loop, and save its results as `rf10_results`.
+   Check that the copied fit uses `nodesize = node_size`.
+2. Calculate `rf10_brier`, `cv_brier10`, and `chosen_mtry10`.
+3. Compare the best mean Brier under the two settings. Did this change help?
+   Would you describe the improvement or deterioration as large?
+
+```{r node-size-work, eval=FALSE}
+# Put your nodesize=10 comparison here.
+```
+
+Choose a node-size setting and its `mtry` before assessing test predictions.
+Keep 500 trees throughout this exercise so we change only the intended
+setting.
+
+## 6. Refit your choice and assess test predictions
+
+Fit a new forest using **all 426 training observations**. Set these choices
+from your development results; use 10 and `chosen_mtry10` if you select the
+practice version.
+
+```{r final-forest, eval=FALSE}
+final_nodesize <- 5
+final_mtry <- chosen_mtry
+
+set.seed(353)
+final_fit <- randomForest(
+  x = train[, predictors20], y = train$diagnosis,
+  mtry = final_mtry, ntree = 500, nodesize = final_nodesize)
+
+test_probability <- predict(final_fit, test[, predictors20],
+                            type = "prob")[, "M"]
+test_observed <- as.integer(test$diagnosis == "M")
+mean((test_observed - test_probability)^2)
+```
+
+**Report:** Your chosen `mtry` and `nodesize`, mean validation Brier, and test
+Brier. Explain how the fitting mechanism differs from one tree while the
+validation workflow stays the same.
+
+## Optional: where out-of-bag predictions fit
+
+Each tree's bootstrap sample omits some fitting observations. A forest can
+predict each fitting observation using only the trees that omitted it.
+These are its **out-of-bag (OOB) predictions**.
+
+Here is an OOB score from the first fold's forest at the selected `mtry`.
+It describes that forest's fitting observations, not the omitted validation
+fold and not the final test observations.
+
+```{r oob-extension, eval=FALSE}
+## Grab the forest
+oob_fit <- rf_results[[as.character(chosen_mtry)]][[1]]$model
+oob_probability <- oob_fit$votes[, "M"]
+oob_observed <- as.integer(oob_fit$y == "M")
+mean((oob_observed - oob_probability)^2)
+```
+
+The stored `oob_fit$votes` are OOB vote fractions. To obtain ordinary training
+classifications or probabilities from **all trees**, explicitly supply the
+observations used to fit that same forest. Because `oob_fit` is from CV round
+1, its fitting data are `train[fold_id != 1, ]`.
+
+```{r training-predictions, eval=FALSE}
+oob_fitting <- train[fold_id != 1, ]
+
+## Classifications using all trees
+training_class <- predict(oob_fit, newdata = oob_fitting,
+                          type = "response")
+## Class probabilities using all trees
+training_probability <- predict(oob_fit, newdata = oob_fitting,
+                                type = "prob")[, "M"]
+```
+
+These ordinary training predictions include votes from trees that used each
+observation, so their performance is generally optimistic. Calling
+`predict(oob_fit)` without `newdata` instead returns its OOB classifications.
+
+The package's ordinary printed OOB error is a classification error rate;
+the expression above computes Brier from its OOB probabilities. These are
+useful internal assessments. Our main comparison uses common CV folds so
+we can apply the same procedure across methods.
+
+## Optional: variable importance for the core model
+
+The `importance()` function extracts importance values; `varImpPlot()` plots
+them. For classification, `type=1` uses OOB permutation importance based on
+classification accuracy, while `type=2` uses decreases in node impurity.
+Specify `importance = TRUE` when fitting to compute permutation importance.
+
+Here we examine the **core model**: the chosen `mtry` at `nodesize=5`, fitted
+on all training observations. The exercise above considers a different node
+size; if you select that version, refit it with `importance=TRUE` to examine
+its importance instead. This section uses training information only.
+
+```{r core-importance}
+## Fit the core model on all training data, with a reproducible seed.
+set.seed(353)
+core_fit <- randomForest(
+  x = train[, predictors20],
+  y = train$diagnosis,
+  mtry = chosen_mtry,
+  ntree = 500,
+  nodesize = 5,
+  importance = TRUE
+)
+
+imp_summary <- importance(core_fit, type = 1, scale = FALSE)
+
+## Sort by importance
+head(imp_summary[
+  order(imp_summary[, "MeanDecreaseAccuracy"], decreasing = TRUE), , 
+  drop = FALSE])
+
+## Plot its OOB permutation importance
+randomForest::varImpPlot(
+  core_fit,
+  type = 1,
+  scale = FALSE,
+  n.var = 6,
+  main = "Top 6: OOB permutation importance"
+)
+```
+
+Larger values indicate a greater average decrease in OOB accuracy after
+shuffling that predictor within each tree's OOB cases. The trees remain
+fixed. Importance describes predictive reliance, not causation or a
+coefficient's direction; related predictors may substitute for one another.
+
+We can also plot the six largest values with `ggplot2`.
+
+```{r importance-ggplot}
+if (!requireNamespace("ggplot2", quietly = TRUE)) {
+  install.packages("ggplot2")
+}
+library(ggplot2)
+
+imp_df <- data.frame(
+  predictor = rownames(imp_summary),
+  importance = imp_summary[, "MeanDecreaseAccuracy"]
+)
+
+top6 <- imp_df[order(imp_df$importance, decreasing = TRUE), ][1:6, ]
+
+ggplot(top6, aes(x = importance, y = reorder(predictor, importance))) +
+  geom_col(fill = "steelblue") +
+  labs(x = "Mean decrease in OOB accuracy", 
+       y = NULL, title = "Top 6 predictors") +
+  theme_bw()
+```

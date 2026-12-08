@@ -1,0 +1,302 @@
+---
+title: "Logistic Regression with Categorical Predictors"
+subtitle: "Belief in an Afterlife: Tables, Odds, and Models"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+editor_options:
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE,
+                     fig.align = "center", fig.width = 6, fig.height = 4)
+```
+
+## Introduction
+
+In class, we used marijuana-use data to connect odds ratios calculated from tables with coefficients from logistic regression. In this worksheet, you will make those connections using data on belief in an afterlife.
+
+Our questions are:
+
+- How do marginal and conditional odds ratios appear in logistic regression?
+- What do the intercept and predictor coefficients mean?
+- What assumption does an additive model make about the conditional odds ratios?
+- How can we test that assumption?
+
+Show your calculations and relevant R output, and write interpretations in complete sentences. Every odds ratio should identify the outcome, the two groups being compared, and any variable held fixed. Use table counts to check the model output rather than reporting output alone.
+
+## 1. Prepare the tables
+
+```{r data}
+library(dplyr)
+
+afterlife <- read.table(
+  "https://raw.githubusercontent.com/alanagresti/categorical-data/refs/heads/master/Afterlife.dat",
+  header = TRUE
+)
+afterlife
+```
+
+The original responses are `yes`, `undecided`, and `no`. For this worksheet, define the binary outcome as **yes versus no or undecided**. An event, or success, is a **yes** response. We retain undecided respondents in the analysis; we do not claim that being undecided is the same as answering no.
+
+Set the reference categories explicitly so that everyone interprets the same coefficients.
+
+```{r prepare}
+afterlife <- afterlife %>%
+  mutate(
+    gender = factor(gender, levels = c("female", "male")),
+    race = factor(race, levels = c("black", "white")),
+    not_yes = no + undecided,
+    n = yes + not_yes
+  )
+
+afterlife_gender <- afterlife %>%
+  group_by(gender) %>%
+  summarize(yes = sum(yes), not_yes = sum(not_yes), .groups = "drop") %>%
+  mutate(n = yes + not_yes)
+
+afterlife_race <- afterlife %>%
+  group_by(race) %>%
+  summarize(yes = sum(yes), not_yes = sum(not_yes), .groups = "drop") %>%
+  mutate(n = yes + not_yes)
+
+# Individual records for the gender marginal table.
+# Build them from the counts instead of hard-coding an ordering of frequencies.
+afterlife_gender_long <- bind_rows(
+  afterlife_gender %>% transmute(gender, belief = 1L, freq = yes),
+  afterlife_gender %>% transmute(gender, belief = 0L, freq = not_yes)
+)
+afterlife_gender_long <- afterlife_gender_long[
+  rep(seq_len(nrow(afterlife_gender_long)),
+      times = afterlife_gender_long$freq),
+  c("gender", "belief")
+]
+
+# Keep the full table, both marginal tables, and the individual records together.
+afterlife_tables <- list(
+  full = afterlife,
+  gender = afterlife_gender,
+  gender_long = afterlife_gender_long,
+  race = afterlife_race
+)
+
+afterlife_tables$full
+afterlife_tables$gender
+afterlife_tables$race
+head(afterlife_tables$gender_long)
+```
+
+**Question 1**
+
+**(a)** What does one row represent in each of the four data frames? How many people are represented in total?
+
+**(b)** Which variable was collapsed over to create each marginal table? What information is lost when the full table is replaced by the gender marginal table?
+
+**(c)** Use `table()` or `xtabs()` on `afterlife_tables$gender_long` to verify that it reproduces the counts in `afterlife_tables$gender`. What do `belief = 0` and `belief = 1` mean?
+
+```{r answer-1}
+# Your work here.
+```
+
+## 2. Start with the intercept
+
+Before including predictors, consider a model with one probability of a yes response for everyone.
+
+**Question 2**
+
+**(a)** Using the full table, calculate the overall proportion answering yes, the overall odds of a yes response, and the log of those odds. Predict the intercept of an intercept-only logistic regression.
+
+**(b)** Run the code below. Verify your prediction. What does `exp(coef(f0))` represent? Convert the fitted intercept back to a probability and verify that it equals your proportion from part (a).
+
+```{r intercept-model}
+f0 <- glm(yes / n ~ 1, family = binomial, weights = n,
+          data = afterlife_tables$full)
+coef(f0)
+exp(coef(f0))
+```
+
+**(c)** Explain why exponentiating the intercept here gives an **odds**, not an odds ratio.
+
+```{r answer-2}
+# Your work here.
+```
+
+## 3. Marginal odds ratios
+
+We will consistently compare **male with female** and **white with black**. For each comparison, put the first group's odds in the numerator.
+
+**Question 3**
+
+**(a)** From `afterlife_tables$gender`, calculate the odds of a yes response for females and for males. Divide to obtain the marginal male-versus-female odds ratio.
+
+**(b)** From `afterlife_tables$race`, calculate the odds of a yes response for black respondents and for white respondents. Obtain the marginal white-versus-black odds ratio.
+
+```{r answer-3-tables}
+# Your table calculations here, before inspecting the fitted coefficients.
+```
+
+```{r marginal-models}
+f_gender <- glm(yes / n ~ gender, family = binomial, weights = n,
+                data = afterlife_tables$gender)
+f_race <- glm(yes / n ~ race, family = binomial, weights = n,
+              data = afterlife_tables$race)
+
+coef(f_gender)
+exp(coef(f_gender))
+coef(f_race)
+exp(coef(f_race))
+```
+
+**(c)** Match each exponentiated coefficient to an odds or odds ratio you calculated. Explain what each intercept represents and why these intercepts need not equal the intercept from Section 2.
+
+**(d)** Explain why the predictor coefficients describe **marginal** associations. Interpret each odds ratio in a sentence without describing an odds ratio as a ratio of probabilities.
+
+```{r answer-3-models}
+# Your verification here.
+```
+
+## 4. Grouped and individual data
+
+```{r individual-model}
+f_gender_long <- glm(belief ~ gender, family = binomial,
+                     data = afterlife_tables$gender_long)
+
+summary(f_gender)
+summary(f_gender_long)
+```
+
+**Question 4**
+
+**(a)** Compare the coefficients and their standard errors. For each gender, verify that the two models give the same fitted probability. Why does the individual-data model not need a `weights` argument?
+
+**(b)** Record the null and residual deviances for each model. Why is the grouped model's residual deviance zero, while the individual-data model's residual deviance is not? Describe what a saturated model can fit in each data format.
+
+**(c)** For each model, subtract the residual deviance from the null deviance. What hypothesis does this difference test, and how many degrees of freedom does the test have? Verify that the two formats give the same likelihood-ratio test statistic and p-value.
+
+Useful components are `fit$null.deviance`, `deviance(fit)`, `fit$df.null`, and `df.residual(fit)`. A chi-squared upper-tail probability can be calculated with `pchisq(statistic, df, lower.tail = FALSE)`.
+
+```{r answer-4}
+# Your work here.
+```
+
+## 5. Conditional odds ratios from the full table
+
+Return to `afterlife_tables$full`. You now have separate gender comparisons within each race, and separate race comparisons within each gender.
+
+**Question 5**
+
+**(a)** Calculate the male-versus-female odds ratio separately among black respondents and among white respondents.
+
+**(b)** Calculate the white-versus-black odds ratio separately among females and among males.
+
+**(c)** Compare these conditional odds ratios with the corresponding marginal odds ratios from Section 3. Explain what is held fixed in each conditional comparison.
+
+**(d)** Are the two observed gender odds ratios exactly equal? Does a difference between sample odds ratios, by itself, establish that the population odds ratios differ? Explain.
+
+```{r answer-5}
+# Your work here. You may find filter() and mutate() useful.
+```
+
+## 6. The additive model: a common conditional odds ratio
+
+Fit a model with both predictors and no interaction.
+
+```{r additive-model}
+f_add <- glm(yes / n ~ gender + race, family = binomial, weights = n,
+             data = afterlife_tables$full)
+summary(f_add)
+exp(coef(f_add))
+```
+
+Write the model as
+
+\[
+\operatorname{logit}\{P(\text{yes}\mid G,R)\}
+= \alpha + \beta_G G + \beta_R R,
+\]
+
+where \(G=1\) for male and 0 for female, and \(R=1\) for white and 0 for black.
+
+**Question 6**
+
+**(a)** State the fitted equation. Identify the group described by the intercept. Interpret the exponentiated intercept and each exponentiated predictor coefficient. Which comparisons hold race fixed, and which hold gender fixed?
+
+**(b)** Substitute the four combinations of \(G\) and \(R\) into the fitted equation. Calculate the fitted log odds, odds, and probability for each group. Check your probabilities using the code below.
+
+```{r additive-predictions}
+add_check <- afterlife_tables$full %>%
+  select(race, gender, yes, not_yes, n)
+add_check$observed_probability <- with(add_check, yes / n)
+add_check$fitted_probability <- predict(f_add, type = "response")
+add_check
+```
+
+**(c)** Convert the fitted probabilities to odds using \(p/(1-p)\). From those fitted odds, calculate the male-versus-female OR within each race. Verify that both equal `exp(coef(f_add)["gendermale"])`. Similarly, verify the common white-versus-black OR within each gender.
+
+**(d)** Compare these model-based conditional odds ratios with the **observed** conditional odds ratios from Section 5. Why does the additive model give one common gender OR even though the two sample gender ORs differ? Must its common estimate equal either sample OR exactly?
+
+**(e)** Explain homogeneous association in this setting. Does it require males and females to have equal probabilities of answering yes? Does it require the male-female **difference in probabilities** to be the same for both races?
+
+```{r answer-6}
+# Your work here.
+```
+
+## 7. Test the homogeneity assumption
+
+In R, `gender * race` includes the main effects and their interaction. We will use the interaction to test whether the common-odds-ratio restriction is reasonable; you do not need to interpret its exponentiated coefficient.
+
+```{r interaction-model}
+f_int <- glm(yes / n ~ gender * race, family = binomial, weights = n,
+             data = afterlife_tables$full)
+summary(f_int)
+anova(f_add, f_int, test = "LRT")
+```
+
+**Question 7**
+
+**(a)** State the null hypothesis in terms of the interaction coefficient. State it again in terms of the male-versus-female conditional odds ratios.
+
+**(b)** Report the likelihood-ratio statistic, degrees of freedom, and p-value. At the 5% level, is there evidence against homogeneous association? Explain why failing to reject would not prove that the population odds ratios are equal.
+
+**(c)** Obtain the four fitted probabilities from `f_int`. Compare them with the four observed proportions. Explain why the interaction model is saturated for these grouped data and why its residual deviance is zero up to numerical rounding.
+
+**(d)** Convert the interaction model's fitted probabilities into odds and calculate the male-versus-female OR within each race. Verify that these reproduce the two **observed** conditional ORs from Section 5. Contrast this result with the additive model in Section 6.
+
+```{r answer-7}
+# Your work here.
+```
+
+## 8. Summarize what the models say
+
+**Question 8**
+
+Write a short paragraph explaining what you learned about gender, race, and the odds of answering yes. Include the marginal gender comparison, the gender comparison conditional on race, and the evidence about homogeneous association. Make clear that your outcome combines no and undecided as the alternative to yes. Describe associations, not causal effects.
+
+As a final check, identify which model or calculation you would use to answer each question:
+
+1. What are the overall odds of a yes response, ignoring gender and race?
+2. How do the odds for males compare with those for females, ignoring race?
+3. Under a common-OR assumption, how do males compare with females of the same race?
+4. Is there evidence that the male-versus-female OR differs between races?
+
+## Optional exploration: change the reference group
+
+Refit the additive model with male as the gender reference category.
+
+```{r change-reference}
+afterlife_ref <- afterlife_tables$full %>%
+  mutate(gender = relevel(gender, ref = "male"))
+
+f_ref <- glm(yes / n ~ gender + race, family = binomial, weights = n,
+             data = afterlife_ref)
+coef(f_ref)
+exp(coef(f_ref))
+```
+
+Before running the code, predict what will happen to the gender coefficient, its exponentiated value, the intercept, and the fitted probabilities. Then check your predictions. Why does changing the reference category change the coefficients without changing the fitted model?
+
+```{r answer-reference}
+# Your work here.
+```

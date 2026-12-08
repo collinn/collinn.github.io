@@ -1,0 +1,425 @@
+---
+title: "Prediction Practice Workbook"
+subtitle: "Validation, kNN, trees, and forests"
+author: "STA 350"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    number_sections: false
+    code_folding: show
+    self_contained: true
+  pdf_document:
+    toc: false
+    keep_tex: true
+    latex_engine: pdflatex
+    highlight: monochrome
+fontsize: 10pt
+geometry: margin=0.8in
+header-includes:
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\},breaklines,samepage=true,fontsize=\small}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = TRUE,
+  error = FALSE, fig.align = "center", fig.width = 6, fig.height = 3.3)
+options(width = 65, digits = 4)
+source("prediction_helpers.R")
+```
+
+## How to use this workbook
+
+Work through one section after its lecture. Each section has a worked example,
+then a small change for you to make and explain. Keep this as a reference for
+comparing two methods on a new dataset in the project.
+
+The examples use the same breast-cancer data throughout. A helper file repeats
+the cross-validation bookkeeping; keep **`prediction_helpers.R` beside this Rmd**.
+You should understand what is fitted, predicted, and scored, but you do not need
+to write the resampling loops from scratch.
+
+The worked examples knit as provided. The **Your turn** chunks have `eval=FALSE`:
+change that to `TRUE` after completing them. Write interpretations under the
+corresponding response prompts.
+
+Install these packages once if needed:
+
+```{r install-packages, eval=FALSE}
+install.packages(c("pROC", "randomForest"))
+# class and rpart normally come with R.
+```
+
+This is a staged practice document: validation first, then kNN, trees, forests,
+and the final comparison. Do not use the final test outcomes to revise choices.
+
+## Getting started
+
+### Data and outcome
+
+The outcome is diagnosis: **B = benign, M = malignant**. Malignant is positive.
+There are 569 samples and 20 predictors: ten mean measurements and ten "worst"
+measurements. Worst is the average of the three largest measurements within an
+image. The original ID and ten SE summaries are excluded.
+
+```{r read-data}
+cancer <- read_cancer()
+vars2 <- c("radius_mean", "texture_mean")
+vars20 <- setdiff(names(cancer), "diagnosis")
+table(cancer$diagnosis)
+```
+
+The loader reads UCI online and returns only our teaching variables; it saves
+no raw dataset locally. The expanded set contains size, texture, and shape
+information. Some measurements are related, so 20 columns are not 20 unrelated
+sources of information.
+
+### A common split and common folds
+
+```{r split-data}
+set.seed(350)
+training_rows <- c(
+  sample(which(cancer$diagnosis == "B"), 267),
+  sample(which(cancer$diagnosis == "M"), 159))
+training <- cancer[training_rows, ]
+final_test <- cancer[-training_rows, ]
+fold_id <- make_folds(training, seed = 351, number = 5)
+
+data.frame(Role = c("Training", "Final test"),
+           Samples = c(nrow(training), nrow(final_test)))
+```
+
+The 426 training samples supply the fitting and validation observations. The
+143 final test samples stay separate. Use the same `fold_id` when comparing
+methods or settings. The final-test code stays off until you reach Section 5.
+
+We will choose settings using **mean validation Brier score**; smaller is better.
+AUC describes ranking and is reported as a second measure. A model's malignant
+probabilities, rather than its class labels, enter both calculations.
+
+The helper functions return:
+
+- `$summary`: mean validation scores for each candidate.
+- `$best`: the candidate with the smallest mean validation Brier score.
+- `$oof`: each training sample's out-of-fold probability for each candidate.
+
+## 1. Validation: choose a logistic specification
+
+### Worked example: one round
+
+```{r one-fold}
+fit_rows <- training[fold_id != 1, ]
+validation <- training[fold_id == 1, ]
+fit <- glm(diagnosis ~ radius_mean + texture_mean,
+           family = binomial(), data = fit_rows)
+probability <- predict(fit, validation, type = "response")
+score_predictions(validation$diagnosis, probability)
+```
+
+`fit_rows` supply the coefficients. The probabilities are for the omitted fold;
+its outcomes enter the assessment after prediction.
+
+### Worked example: repeat the comparison across folds
+
+```{r logistic-validation}
+formulas <- list(
+  Additive = diagnosis ~ radius_mean + texture_mean,
+  Interaction = diagnosis ~ radius_mean * texture_mean)
+logistic_cv <- cv_logistic(training, fold_id, formulas)
+show_cv(logistic_cv)
+logistic_name <- logistic_cv$best$Candidate
+logistic_formula <- formulas[[logistic_name]]
+```
+
+The helper repeats fitting, prediction, and scoring inside each fold. The selected
+specification will later be fitted using **all** training samples; we do not
+retain the fit from the easiest fold or average the coefficient estimates.
+
+### Your turn
+
+**1.1** Add a model with a quadratic radius term, keeping texture. Compare all
+three specifications on the same folds. State which you would carry forward
+using Brier score, and how compelling the numerical difference looks.
+
+```{r try-logistic, eval=FALSE}
+formulas$Quadratic <- diagnosis ~ radius_mean +
+  I(radius_mean^2) + texture_mean
+# Repeat the validation call, inspect it, and update the chosen formula.
+```
+
+**Response:**
+
+**1.2** A sample in fold 3 helps fit predictions for fold 1. Does that invalidate
+its own fold-3 validation prediction? Explain briefly. Also explain why we
+refit the chosen specification on all training observations.
+
+**Response:**
+
+## 2. kNN: scaling and neighborhood size
+
+### Worked example: one round
+
+```{r knn-one-fold}
+fit_rows <- training[fold_id != 1, ]
+validation <- training[fold_id == 1, ]
+x_fit <- as.matrix(fit_rows[, vars2])
+x_new <- as.matrix(validation[, vars2])
+center <- colMeans(x_fit)
+spread <- apply(x_fit, 2, sd)
+z_fit <- scale(x_fit, center = center, scale = spread)
+z_new <- scale(x_new, center = center, scale = spread)
+label <- class::knn(z_fit, z_new, cl = fit_rows$diagnosis,
+                    k = 5, prob = TRUE)
+share <- attr(label, "prob")
+probability <- ifelse(label == "M", share, 1 - share)
+```
+
+The fitting means and SDs transform both groups. `prob=TRUE` reports the winning
+class's vote share, so the last line converts it to the probability of malignant.
+The helper `fit_predict_knn()` performs these same steps.
+
+### Worked example: tune k
+
+```{r knn-validation}
+knn_vars <- vars2
+k_values <- c(1, 3, 5, 9, 15, 25, 75)
+knn_cv <- cv_knn(training, fold_id, knn_vars, k_values)
+show_cv(knn_cv)
+knn_k <- as.integer(knn_cv$best$Candidate)
+```
+
+Each candidate repeats scaling inside each fitting fold. The two-predictor
+choice is specific to these predictors, folds, and candidate values.
+
+### Your turn
+
+**2.1** Expand to all 20 predictors and repeat the comparison using the same
+folds and k values. Compare the best validation Brier scores and selected k.
+Choose a predictor set to carry forward and update `knn_vars`, `knn_cv`, and
+`knn_k` accordingly.
+
+```{r try-knn, eval=FALSE}
+knn_expanded <- cv_knn(training, fold_id, vars20, k_values)
+# Compare with knn_cv. Update your choice for the later comparison.
+```
+
+**Response:**
+
+**2.2** Why must scaling be learned separately inside each fitting round?
+Why might changing predictor units affect kNN even though it adds no information?
+
+**Response:**
+
+*Optional:* At fixed k = 15, compare the 20-predictor procedure with and without
+standardization using `cv_knn(..., k_values=15, standardize=FALSE)`. This isolates
+preprocessing from the choice of k.
+
+## 3. Trees: choose complexity
+
+### Worked example: fit and prune a tree
+
+```{r tree-one-fold}
+fit_rows <- training[fold_id != 1, ]
+validation <- training[fold_id == 1, ]
+tree_vars <- vars20
+tree_formula <- reformulate(tree_vars, response = "diagnosis")
+large_tree <- rpart::rpart(tree_formula, data = fit_rows,
+  method = "class",
+  control = rpart::rpart.control(cp = 0, minbucket = 5, xval = 0))
+small_tree <- rpart::prune(large_tree, cp = .01)
+probability <- predict(small_tree, validation,
+                       type = "prob")[, "M"]
+```
+
+A tree divides predictor space using a sequence of splits. Larger `cp` values
+favor simpler pruned trees. `minbucket=5` fixes a minimum leaf size for this
+example. We set `xval=0` because we are supplying our own common folds, rather
+than using rpart's separate built-in CV assessment.
+
+### Worked example: validate the pruning choice
+
+```{r tree-validation}
+cp_values <- c(.001, .005, .01, .03, .08)
+tree_cv <- cv_tree(training, fold_id, tree_vars, cp_values)
+show_cv(tree_cv)
+tree_cp <- as.numeric(tree_cv$best$Candidate)
+```
+
+For every candidate, tree construction and pruning use only that round's fitting
+rows. No standardization is required for these ordinary axis-aligned splits.
+
+### Your turn
+
+**3.1** Repeat the validation comparison using only `vars2`. Compare its best
+Brier score with the 20-predictor tree. Choose a set to carry forward and update
+`tree_vars`, `tree_cv`, and `tree_cp` if needed.
+
+```{r try-tree, eval=FALSE}
+tree_two <- cv_tree(training, fold_id, vars2, cp_values)
+# Compare results and retain your chosen predictor set and cp.
+```
+
+**Response:**
+
+**3.2** After fixing the specification, fit it on all training observations and
+plot it. Write one root-to-leaf rule in words and explain its leaf probability.
+Do not interpret every branch.
+
+```{r draw-tree, eval=FALSE}
+chosen_tree <- rpart::rpart(
+  reformulate(tree_vars, response = "diagnosis"),
+  data = training, method = "class",
+  control = rpart::rpart.control(cp = 0, minbucket = 5, xval = 0))
+chosen_tree <- rpart::prune(chosen_tree, cp = tree_cp)
+plot(chosen_tree, uniform = TRUE, margin = .12)
+text(chosen_tree, use.n = TRUE, cex = .7)
+```
+
+**Response:**
+
+## 4. Random forests: compare another tuning choice
+
+### Worked example: fit one forest
+
+```{r forest-one-fold}
+fit_rows <- training[fold_id != 1, ]
+validation <- training[fold_id == 1, ]
+forest_vars <- vars20
+forest_nodesize <- 5
+set.seed(354)
+forest <- randomForest::randomForest(
+  x = fit_rows[, forest_vars], y = fit_rows$diagnosis,
+  ntree = 500, mtry = 4, nodesize = forest_nodesize)
+probability <- predict(forest, validation[, forest_vars],
+                       type = "prob")[, "M"]
+```
+
+A forest combines many trees. `mtry` is the number of predictors considered as
+candidates at a split; it does not select one permanent subset for the forest.
+We hold `ntree=500` fixed and compare a short list of mtry values. These tree-based
+models do not require the kNN standardization step.
+
+### Worked example: validate mtry
+
+```{r forest-validation}
+mtry_values <- c(2, 4, 8)
+forest_cv <- cv_forest(training, fold_id, forest_vars,
+  mtry_values, nodesize = forest_nodesize, ntree = 500)
+show_cv(forest_cv)
+forest_mtry <- as.integer(forest_cv$best$Candidate)
+```
+
+These are held-out fold scores, not the package's out-of-bag error summary.
+The helper fixes seeds so we can reproduce the example.
+
+### Your turn
+
+**4.1** Repeat the mtry comparison with `nodesize=10`. Does the best validation
+Brier score support changing leaf size? Keep your choice in `forest_nodesize`,
+`forest_cv`, and `forest_mtry` for the final comparison.
+
+```{r try-forest, eval=FALSE}
+forest_larger_leaves <- cv_forest(
+  training, fold_id, forest_vars, mtry_values,
+  nodesize = 10, ntree = 500)
+# Compare with forest_cv before choosing what to retain.
+```
+
+**Response:**
+
+**4.2** Explain the roles of mtry, nodesize, and ntree. If two candidates have
+nearly identical validation scores, how strongly should we favor the one with the smaller score?
+
+**Response:**
+
+## 5. Choose, refit, and assess
+
+### Bring the validation results together
+
+This table uses the choices currently stored by the preceding sections. If you
+carry a **Your turn** choice forward, update its variables and CV object before
+building this table.
+
+```{r compare-validation}
+comparison <- data.frame(
+  Method = c("Logistic", "kNN", "Tree", "Forest"),
+  Predictors = c(length(all.vars(logistic_formula)) - 1,
+    length(knn_vars), length(tree_vars), length(forest_vars)),
+  Setting = c(logistic_name, paste("k", knn_k),
+    paste("cp", tree_cp),
+    paste("mtry", forest_mtry, "/ nodesize", forest_nodesize)),
+  CV_Brier = c(logistic_cv$best$Brier, knn_cv$best$Brier,
+    tree_cv$best$Brier, forest_cv$best$Brier),
+  CV_AUC = c(logistic_cv$best$AUC, knn_cv$best$AUC,
+    tree_cv$best$AUC, forest_cv$best$AUC))
+knitr::kable(comparison, digits = c(0, 0, 0, 4, 3),
+             row.names = FALSE)
+```
+
+**5.1 Before using final test outcomes**, record two methods to assess and a short
+justification. State the predictor sets, tuning settings, primary measure, and
+classification cutoff. We use .50 below. Different predictor sets mean the
+comparison changes information as well as method.
+
+**Record your choices here:**
+
+### Prepare the chosen procedures using all training data
+
+The code below is complete, but the final assessment is initially off. Replace
+the example method names with your two choices. When your choices are recorded,
+change `run_final_test` to `TRUE`. Keep the rule fixed afterward.
+
+```{r final-controls}
+chosen_methods <- c("kNN", "Forest")
+cutoff <- .50
+run_final_test <- FALSE
+```
+
+```{r final-assessment, eval=run_final_test}
+final_results <- data.frame()
+for (method in chosen_methods) {
+  probability <- switch(method,
+    Logistic = fit_predict_logistic(
+      training, final_test, logistic_formula),
+    kNN = fit_predict_knn(
+      training, final_test, knn_vars, knn_k),
+    Tree = fit_predict_tree(
+      training, final_test, tree_vars, tree_cp),
+    Forest = fit_predict_forest(
+      training, final_test, forest_vars, forest_mtry,
+      nodesize = forest_nodesize, ntree = 500))
+  scores <- score_predictions(final_test$diagnosis,
+                              probability, cutoff)
+  final_results <- rbind(final_results,
+    data.frame(Method = method, t(scores), row.names = NULL))
+}
+knitr::kable(final_results, digits = 4, row.names = FALSE)
+```
+
+These functions fit the selected specification on all training observations.
+For kNN they also relearn scaling from all training observations and retain those
+reference cases; they do not reuse a particular fold's reference data. For trees
+and forests they build new fitted objects using the selected settings.
+
+**5.2** Report the two methods' final Brier scores, AUCs, sensitivities, and
+specificities. Interpret one AUC and describe one practical trade-off in errors.
+Compare with validation without expecting the test scores to be uniformly worse.
+Do not change your settings after seeing these results.
+
+**Response:**
+
+### A small final product
+
+Keep a comparison table and a short paragraph that identifies your choices,
+uses the chosen performance criterion, and states one limitation. You do not
+need to explain every coefficient, branch, or predictor to compare procedures.
+
+## Reference
+
+Data: [Wisconsin Diagnostic Breast Cancer, UCI](https://doi.org/10.24432/C5DW2B),
+by W. H. Wolberg, W. N. Street, and O. L. Mangasarian. The teaching version retains
+the mean and worst summaries; omitted SE variables and ID are never predictors.
+
+R documentation: [class::knn](https://stat.ethz.ch/R-manual/R-devel/library/class/html/knn.html),
+[rpart](https://stat.ethz.ch/R-manual/R-devel/library/rpart/html/rpart.html), and
+[randomForest](https://search.r-project.org/CRAN/refmans/randomForest/html/randomForest.html).

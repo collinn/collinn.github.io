@@ -1,0 +1,232 @@
+---
+title: "STA 350 Final Prediction Project: Classifying Raisins"
+author: "Your name"
+output:
+  pdf_document:
+    latex_engine: pdflatex
+    highlight: monochrome
+  html_document:
+    self_contained: true
+fontsize: 11pt
+geometry: margin=0.8in
+header-includes:
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\},breaklines,samepage=true,fontsize=\small}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE, message = FALSE, warning = TRUE, error = FALSE,
+  fig.align = "center", fig.width = 6, fig.height = 4
+)
+options(width = 65, digits = 4)
+```
+
+<!-- Replace "Your name" in the header. Complete the empty code chunks and
+write your answers beneath the relevant parts. Add chunks as needed.
+The supplied code handles document settings and data import only.
+You may adapt analysis code from the course workbooks.
+Remove drafting comments and unused sections before submitting. -->
+
+**Due Thursday, December 17, 2026, at 10 a.m., by email.**
+Follow the project handout for grading, bonuses, independent-work rules,
+and the late penalty. Include relevant code, labeled output, and your own
+interpretations. Choose two methods, or all three for the optional bonus.
+
+## Data and packages
+
+```{r data}
+raisin <- read.csv("https://collinn.github.io/data/raisin.csv")
+raisin$Class <- factor(raisin$Class, levels = c("Kecimen", "Besni"))
+```
+
+**Besni is the positive class.** All probability predictions should refer to
+Besni. Use all seven measurements as predictors; `Class` is the response.
+
+```{r packages}
+# Load the packages needed for the methods you choose.
+```
+
+# 1. Define the task and prepare the data
+
+## (a) Prediction task
+
+State the prediction task, observational unit, and meaning of a predicted
+probability of .80. Name the methods you will compare.
+
+<!-- Your answer here. -->
+
+## (b) Training/test split
+
+Use seed 350 to select 337 observations (approximately 75%) from each variety for training.
+Reserve the other 226 observations for testing. Report class counts in each
+set. Keep the test set out of exploration and tuning.
+
+```{r split}
+# Create the training and test sets, and report their class counts.
+```
+
+## (c) Training-data exploration and preprocessing
+
+Make one informative plot using training data only and explain it. Describe
+whether your methods need scaling and how you will avoid preprocessing leakage.
+
+```{r training-plot}
+# Plot the training data.
+```
+
+<!-- Your interpretation and preprocessing explanation here. -->
+
+# 2. Tune your methods using cross-validation
+
+Use seed 351 to construct five approximately balanced, stratified folds
+within the training set. Reuse these folds for all methods and settings.
+Show the fold counts by class. Use the candidate settings in the handout.
+
+```{r folds}
+# Assign training observations to folds and show the counts by class.
+```
+
+## (a) Retain out-of-fold predictions
+
+For each candidate setting of each method, retain the out-of-fold predicted
+probabilities of Besni for use in Question 3. Keep learned preprocessing
+within each fitting fold.
+
+```{r method-one-cv}
+# Cross-validation for your first method.
+```
+
+```{r method-two-cv}
+# Cross-validation for your second method.
+```
+
+```{r method-three-cv}
+# Optional bonus: cross-validation for the third method.
+# Remove this chunk if you are comparing two methods.
+```
+
+## Optional bonus: joint hyperparameter tuning
+
+<!-- Delete this subsection if you are not attempting this bonus.
+Complete it before final model selection or test assessment. -->
+
+Jointly tune at least two hyperparameters for one method using the same
+training-data CV folds. State the candidate combinations. Include a plot,
+numerical summary, and explanation of your selected combination.
+
+```{r joint-tuning}
+# Optional joint tuning using training data only.
+```
+
+```{r joint-tuning-summary}
+# Present a numerical summary and plot of the joint tuning results.
+```
+
+<!-- Describe the combinations and justify your selection here. -->
+
+# 3. Compare validation performance
+
+## (a) Summarize the validation scores and select settings
+
+For each candidate setting of each method, compute the Brier score for each
+of the five validation folds. Produce a table containing the method,
+candidate settings, and mean of the five validation-fold Brier scores.
+Identify the best setting for each method.
+
+```{r cv-summary}
+# Calculate fold Brier scores and summarize their means by method and setting.
+```
+
+<!-- Identify each method's selected setting here. -->
+
+## (b) Plot the fold validation scores
+
+Using the same summaries, plot the fold validation scores for your methods.
+Clearly label the folds, methods, and settings.
+
+```{r fold-comparison}
+# Calculate and plot the fold validation scores.
+```
+
+## (c) Interpret the comparison
+
+Discuss the differences among methods and variation across folds. Is there
+a clear advantage for one method?
+
+<!-- Your answer here. -->
+
+## (d) Record your final choice before testing
+
+State your selected method and hyperparameters, and explain your choice
+using validation results. Record this choice before evaluating the test set.
+
+**Selected method:** <!-- Fill in. -->
+
+**Selected hyperparameters:** <!-- Fill in. -->
+
+**Reason for selection:** <!-- Fill in. -->
+
+## (e) Role of the test set
+
+Explain why the CV score used for selection may be optimistic and what
+additional role the held-out test set plays in assessing predictive
+performance. Explain why the test set must not build or choose the model.
+
+<!-- Your answer here. -->
+
+# 4. Assess the final predictions
+
+Refit only your selected method on the full training set at its chosen
+settings. For kNN, estimate scaling from the full training set and apply it
+to the test set. Obtain Besni probabilities for the test observations.
+For classification, predict Besni when the probability is at least .50,
+and Kecimen otherwise.
+
+```{r final-fit}
+# Refit the selected method and obtain test-set probabilities.
+```
+
+## (a) Test results
+
+Report your selected method's test Brier score and accuracy in a compact
+table. Calculate Brier score from the predicted probabilities and accuracy
+from the classifications.
+
+```{r test-summary}
+# Present the selected model's test Brier score and accuracy.
+```
+
+## (b) Confusion matrix, sensitivity, and specificity
+
+For your selected method's test classifications, show a labeled confusion matrix and report
+sensitivity and specificity. Interpret both in context.
+
+```{r test-classification}
+# Classify the test observations and calculate the requested quantities.
+```
+
+<!-- Your interpretations here. -->
+
+## (c) Compare validation and test performance
+
+Compare the selected method's mean CV Brier score and test Brier score. Describe
+any difference and give a plausible explanation. Explain why these results
+do not establish equal performance on a new supplier or imaging setup.
+
+<!-- Your answer here. -->
+
+# 5. Explain your recommendation
+
+Write about 200--300 words for someone considering an image-based raisin sorter.
+State the recommendation recorded in Question 3 and its validation evidence;
+explain what the test assessment says about probability and classification
+performance. Explain one relevant difference between the methods, connecting
+it to flexibility, standardization, stability, or interpretability.
+
+<!-- Your conclusion here. -->
+
+# AI-use disclosure
+
+<!-- Name any AI tools used and explain their use, or write:
+"I did not use AI on this project." Follow the handout's AI-use rules. -->

@@ -1,0 +1,313 @@
+---
+title: "Classification Trees Workbook"
+author: "STA 350"
+output:
+  html_document:
+    toc: true
+    number_sections: false
+    self_contained: true
+  pdf_document:
+    toc: false
+    latex_engine: pdflatex
+    highlight: monochrome
+fontsize: 10pt
+geometry: margin=0.8in
+header-includes:
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\{\},breaklines,samepage=true,fontsize=\small}
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = TRUE,
+  error = FALSE, fig.align = "center")
+options(width = 65, digits = 4)
+```
+
+We will grow a classification tree, prune it to different sizes, and compare
+its validation predictions. We will do this using the `rpart()` function from the `rpart` package
+
+
+## 1. Data, packages, and folds
+
+The package and data setup are identical to what we had before. By using the same seed, we can ensure we have both the same test/train split, as well as the same fold allocation within the training data. 
+
+
+```{r packages}
+## Install and load rpart package
+if (!require(rpart)) {
+  install.packages("rpart")
+  library(rpart)
+}
+
+cancer <- read.csv(
+  "https://collinn.github.io/data/wisconsin_breast_cancer.csv")
+cancer$diagnosis <- factor(cancer$diagnosis, levels = c("B", "M"))
+predictors2 <- c("radius_mean", "texture_mean")
+predictors20 <- setdiff(names(cancer), "diagnosis")
+
+set.seed(350)
+benign_rows <- which(cancer$diagnosis == "B")
+malignant_rows <- which(cancer$diagnosis == "M")
+train_rows <- c(
+  sample(benign_rows, floor(.75 * length(benign_rows))),
+  sample(malignant_rows, floor(.75 * length(malignant_rows))))
+train <- cancer[train_rows, ]
+test <- cancer[-train_rows, ]
+
+set.seed(351)
+shuffled_rows <- c(
+  sample(which(train$diagnosis == "B")),
+  sample(which(train$diagnosis == "M")))
+fold_id <- integer(nrow(train))
+fold_id[shuffled_rows] <- rep(1:5, length.out = nrow(train))
+table(Fold = fold_id, Diagnosis = train$diagnosis)
+```
+
+
+
+## 2. Work through one fold
+
+As before, we will work through the first fold of cross validation. The function `rpart()` is used to build the classification tree, though there are a few components to be aware of:
+
+  - `rpart()` takes a formula argument to specify an outcome and predictors. To use all of the predictors in a training set, we would use the syntax `y ~ .` or, in this case, `diagnosis ~ .`
+  - The `parms` argument takes a *named list* of parameters. This is common in functions like this, where various methods might be associated with different sets of parameters. Rather than include every possible parameter for every method in `rpart()`, it accepts a list with whichever parameters we specify. In this case, for `method = "class"`, we will specify that we want to split based on the Gini index, with `parms = list(split = "gini")`
+  - Like `parms` `control` argument takes a *named list* of arguments that govern how `rpart()` is performed. This includes things like the minimimum number of observations in a node before a split can be considered, the complexity parameter, or a max depth for trees. Below, we use `minbucket = 5` to indicate that no node should be created that results in fewer than 5 observations. See `?rpart.control` for more options
+  
+We will start by building the full tree, the prune the tree (reduce the number of total nodes) after the fact. This is done in the event that some advantageous splits are found further down the tree, allowing us to retain the ones we want while pruning those we don't. Here, we will use a complexity parameter of `cp = 0.01`
+
+```{r one-fold-tree}
+## Establish the fitting/validation data
+fitting <- train[fold_id != 1, ]
+validation <- train[fold_id == 1, ]
+
+## Grow the tree
+grown <- rpart(diagnosis ~ ., data = fitting, method = "class",
+  parms = list(split = "gini"),
+  control = rpart.control(cp = 0, minsplit = 15,
+    minbucket = 5, xval = 0))
+
+## Prune 
+pruned <- prune(grown, cp = .01)
+
+## Find the predicted probabilites on the validation data
+probability <- predict(pruned, newdata = validation,
+                       type = "prob")
+
+## This returns probs for both
+head(probability)
+
+## So let's only save those for our outcome of interest
+probability <- probability[, "M"]
+```
+
+Once we have finished, we can saved the relevant results in a list: the pruned tree, and a datframe of our observed/predicted probabilites
+
+```{r save-one-fold}
+tree_fold1 <- list(
+  model = pruned,
+  predictions = data.frame(
+    row = which(fold_id == 1),
+    observed = as.integer(validation$diagnosis == "M"),
+    probability = probability, row.names = NULL))
+```
+
+The `row` column records position within `train`. Save the fitted tree as
+well as its validation predictions so we can inspect either later.
+
+```{r tree-picture, fig.width=6, fig.height=3}
+## This requires a complicated plotting arrangement
+par(mar = c(1, 1, 1, 1), xpd = NA)
+plot(pruned, uniform = TRUE, margin = .18)
+text(pruned, use.n = TRUE, digits = 4, cex = .75)
+```
+
+For funsies, we can compare this with the full, unpruned tree:
+
+```{r}
+par(mar = c(1, 1, 1, 1), xpd = NA)
+plot(grown, uniform = TRUE, margin = .18)
+text(grown, use.n = TRUE, digits = 4, cex = .75)
+```
+
+
+Follow one path through this tree to receive a classication for each observation
+
+## 3. Repeat for folds and pruning settings
+
+We compare `cp` values .001, .01, and .03. The outer loop changes `cp`; the
+inner loop fits and predicts each omitted fold. Larger `cp` values generally
+favor smaller trees.
+
+As before, we can tune a hyperparameter, in this case `cp`, by using a nested loop
+
+```{r tree-loop}
+cp_values <- c(.001, .01, .03)
+tree_results <- vector("list", length(cp_values))
+names(tree_results) <- as.character(cp_values)
+
+for (cp in cp_values) {
+  fold_results <- vector("list", 5)
+  for (fold in 1:5) {
+    fitting <- train[fold_id != fold, ]
+    validation <- train[fold_id == fold, ]
+
+    grown <- rpart(diagnosis ~ ., data = fitting, method = "class",
+      parms = list(split = "gini"),
+      control = rpart.control(cp = 0, minsplit = 15,
+        minbucket = 5, xval = 0))
+    pruned <- prune(grown, cp = cp)
+    probability <- predict(pruned, validation, type = "prob")[, "M"]
+
+    fold_results[[fold]] <- list(
+      model = pruned,
+      predictions = data.frame(
+        row = which(fold_id == fold),
+        observed = as.integer(validation$diagnosis == "M"),
+        probability = probability, row.names = NULL))
+  }
+  tree_results[[as.character(cp)]] <- fold_results
+}
+```
+
+What if we wanted to tune multiple parameters, such as `cp` and `minbucket`? We could extend our workflow above, creating another nested loop and list, so that for each cp value, we have a list of minimum terminal-node sizes and, within each size, results from each validation. Another option is to specify a *grid* of hyperparameters and simply iterate through this instead:
+
+```{r}
+par_grid <- expand.grid(
+  cp = c(.001, .01, .03),
+  minbucket = c(5, 10, 20)
+)
+
+par_grid
+```
+
+When done this way, I prefer to use the `split()` function to turn `par_grid` into a list of rows. Then use can use lapply instead of a loop
+
+```{r}
+## First arg is what to split, the second does it by row
+# seq_len(nrow(par_grid)) is the correct way to specify 1:9 here
+split(par_grid, f = seq_len(nrow(par_grid)))
+```
+
+
+
+```{r}
+## No need to initialize a list since we using lapply()
+# tree_results <- vector("list", nrow(par_grid)) 
+
+grid_list <- split(par_grid, f = seq_len(nrow(par_grid)))
+
+tree_results_2 <- lapply(grid_list, function(pars) {
+  fold_results <- vector("list", 5)
+  for (fold in 1:5) {
+    fitting <- train[fold_id != fold, ]
+    validation <- train[fold_id == fold, ]
+
+    grown <- rpart(diagnosis ~ ., data = fitting, method = "class",
+      parms = list(split = "gini"),
+      control = rpart.control(cp = 0, minsplit = 15,
+        minbucket = pars$minbucket, # Use value from our row with pars$minbucket 
+        xval = 0))
+    pruned <- prune(grown, cp = pars$cp) # use value from pars to get cp
+    probability <- predict(pruned, validation, type = "prob")[, "M"]
+
+    fold_results[[fold]] <- list(
+      model = pruned,
+      predictions = data.frame(
+        row = which(fold_id == fold),
+        observed = as.integer(validation$diagnosis == "M"),
+        probability = probability, row.names = NULL))
+  }
+  fold_results # In lapply the last thing given is what is returned
+})
+```
+
+The `lapply()` function preserves the names of `grid_list`, which here are row numbers. There are two ways to make the parameter combinations easier to identify. First, we can construct more informative names from `grid_list` and assign them directly. Alternatively, we can store the parameters as an attribute of each element of the list.
+
+```{r}
+## Option 1
+names(tree_results_2) <- sapply(grid_list, function(x) {
+  paste0(names(x), "_", x, collapse = "_")
+})
+
+names(tree_results_2)
+
+## Option 2 (see ?Map)
+tree_results_2 <- Map(function(x, y) {
+  attr(x, "hyperpars") <- y
+  x
+}, x = tree_results_2, y = grid_list)
+
+## Recover the attributes
+attributes(tree_results_2[[1]])[["hyperpars"]]
+```
+
+Both of these are likely more machinery than we need today, but they are useful conventions to know about. 
+
+
+## 4. Extract predictions and compare Brier scores
+
+Considering our tuning with only the cp parameter, we first extract the prediction tables for one candidate using `lapply()`, then compute the mean brier score on each of the folds
+
+
+```{r candidate-brier}
+tree_brier <- lapply(tree_results, function(fold_results) {
+  scores <- lapply(fold_results, function(result) {
+    predictions <- result$predictions
+    mean((predictions$observed - predictions$probability)^2)
+  })
+  unlist(scores)
+})
+tree_brier[["0.01"]]
+
+cv_brier <- lapply(tree_brier, mean)
+chosen_cp <- cp_values[which.min(unlist(cv_brier))]
+chosen_cp
+```
+
+The selected setting minimizes **mean validation Brier** among these three
+candidates. Some `cp` values can return the same subtree and identical scores.
+The folds differ slightly in size; we use mean fold scores consistently.
+
+## 5. Your turn: restrict the terminal-node size
+
+The worked example fixes `minbucket=5`. Repeat the comparison with
+`minbucket=10`, keeping the same observations, folds, and `cp_values`.
+
+1. Copy the loop and save its results as `tree10_results`.
+2. Calculate `tree10_brier`, `cv_brier10`, and `chosen_cp10`.
+3. Compare the best mean Brier under each node-size setting. Does restricting
+   small terminal nodes improve validation performance here?
+
+```{r node-size-work, eval=FALSE}
+# Put your minbucket=10 comparison here.
+```
+
+Choose a node-size setting and its pruning parameter before assessing test
+performance. A bigger or smaller tree is not automatically a better predictor.
+
+## 6. Refit your choice and assess test predictions
+
+Grow a new tree using **all 426 training observations**, then prune it using
+your chosen setting. Set `final_minbucket` and `final_cp` to match your choice;
+use 10 and `chosen_cp10` if you select the practice version.
+
+```{r final-tree, eval=FALSE}
+final_minbucket <- 5
+final_cp <- chosen_cp
+
+grown <- rpart(diagnosis ~ ., data = train, method = "class",
+  parms = list(split = "gini"),
+  control = rpart.control(cp = 0, minsplit = 15,
+    minbucket = final_minbucket, xval = 0))
+final_fit <- prune(grown, cp = final_cp)
+
+test_probability <- predict(final_fit, test, type = "prob")[, "M"]
+test_observed <- as.integer(test$diagnosis == "M")
+mean((test_observed - test_probability)^2)
+```
+
+**Report:** Your chosen `minbucket` and `cp`, mean validation Brier, and test
+Brier. Explain why the final tree is fitted using all training observations
+rather than keeping one of the five fold fits.
